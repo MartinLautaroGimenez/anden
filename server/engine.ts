@@ -11,6 +11,7 @@ import { forget, isBusy } from './backups.ts'
 import { gh } from './github.ts'
 import { build, clone, remoteHead, unpack, watchMatches } from './build.ts'
 import { readRepoFile } from './repofile.ts'
+import { PG_SSL_ENTRY, selfSigned } from './pgssl.ts'
 import { Resolver, applyPatch, cronMatches, deployOrder, needsBuild, references, slug } from './model.ts'
 import type { Config, Deployment, Env, RepoFile, Service } from './types.ts'
 import { PREFIX, PRIVATE_SUFFIX } from './config.ts'
@@ -125,12 +126,17 @@ async function execute(id: string) {
     if (!db.service(s.id)) return
     await edge.joinEnv(e.id, e.n)
 
+    // Postgres acepta conexiones con y sin SSL, como en Railway. Sólo con el arranque propio de la imagen oficial y sus derivadas.
+    const own = c.args.length ? c.args.map(a => resolver.text(s, a)) : info.Config.Cmd ?? []
+    const cert = s.icon === 'postgres' && src.type === 'image' && !c.start && own[0] === 'postgres' && String(info.Config.Entrypoint).endsWith('docker-entrypoint.sh') && !own.some(a => /^ssl=/.test(a))
+      ? await selfSigned(`${slug(s.name)}.${PRIVATE_SUFFIX}`).catch(err => { log(`Postgres arranca sin SSL: ${err.message}\n`); return null }) : null
     const spec = (name: string, extra: Partial<ContainerCreateOptions> = {}): ContainerCreateOptions => ({
       name, Image: image!, Env: Object.entries(vars).map(([k, v]) => `${k}=${v}`),
       Labels: { [LABEL]: '1', [`${PREFIX}.service`]: s.id, [`${PREFIX}.deployment`]: id },
       ...(s.kind === 'sandbox' ? { Entrypoint: ['/bin/sh', '-c', 'trap exit TERM; while :; do sleep 3600 & wait $!; done'] }
         : src.type === 'function' ? { WorkingDir: '/app', Entrypoint: [], Cmd: ['bun', 'run', '/app/index.tsx'] }
         : c.start ? { Entrypoint: ['/bin/sh', '-c', c.start], Cmd: [] }
+        : cert ? { Entrypoint: PG_SSL_ENTRY, Cmd: own }
         : c.args.length ? { Cmd: c.args.map(a => resolver.text(s, a)) } : {}),
       HostConfig: {
         NetworkMode: netName(e.id), Init: !/\/init\b/.test(`${info.Config.Entrypoint ?? ''} ${c.start}`), SecurityOpt: ['no-new-privileges'], PidsLimit: 4096,
@@ -147,6 +153,7 @@ async function execute(id: string) {
       created.push(o.name!)
       await docker.createContainer(o)
       if (src.type === 'function') await putFile(o.name!, '/', 'app/index.tsx', src.code)
+      if (cert) await putFile(o.name!, '/', 'etc/anden-ssl.pem', cert, 0o600)
       for (const f of c.files) await putFile(o.name!, '/', f.path.slice(1), resolver.text(s, f.content))
     }
 

@@ -60,6 +60,10 @@ Si el repositorio trae `railway.json` o `railway.toml`, Andén lo lee en cada de
 
 *Ajustes → Deploy → Dormir sin visitas* detiene un servicio sin tráfico y lo arranca con la siguiente visita, que espera unos segundos. Cuentan las visitas y conexiones que llegan por su dominio: las llamadas por la red privada no lo despiertan ni evitan que se duerma. No es para bots, workers ni procesos que trabajan solos.
 
+## Postgres y SSL
+
+Las bases Postgres aceptan conexiones con y sin SSL. El certificado lo genera Andén en cada deploy, así que cifra pero no acredita al servidor: usá `sslmode=require` o `rejectUnauthorized: false`, no `verify-full`. Una base creada antes de esta función lo activa al volver a desplegarla.
+
 ## Templates
 
 Cada archivo de `templates/` es un template. `${{secret(32)}}` genera una clave, `${{Servicio.VARIABLE}}` conecta servicios y `use:` incluye otro template, `files:` agrega archivos de configuración y `tcp:` publica un puerto.

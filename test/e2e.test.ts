@@ -47,6 +47,10 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
       assert.equal((await api(`/services/${pg}/tables`)).length, 1)
       const port = (await api(`/envs/${p.env}`)).services.find((s: any) => s.id === pg).config.tcp.hostPort
       const net = await import('node:net'); await new Promise<void>((ok, no) => { const s = net.connect(port, '127.0.0.1', () => { s.destroy(); ok() }); s.on('error', no) })
+      // Acepta conexiones con SSL y sin SSL, también después de reiniciar
+      const ssl = (m: string) => inside(pg, `PGPASSWORD=$POSTGRES_PASSWORD psql "host=127.0.0.1 user=postgres dbname=main sslmode=${m}" -Atc "select ssl from pg_stat_ssl where pid=pg_backend_pid()"`)
+      assert.equal(ssl('require'), 't'); assert.equal(ssl('disable'), 'f')
+      const last = (await api(`/services/${pg}/deployments`))[0].id; await api(`/deployments/${last}/restart`, 'POST', {}); await sleep(3000); assert.equal(ssl('require'), 't')
       // Entorno duplicado
       const e2 = await api(`/projects/${p.id}/envs`, 'POST', { name: 'staging', from: p.env }); v = await api(`/envs/${e2.id}`)
       assert.equal(v.services.length, 2); assert.notEqual(v.services[1].config.domains[0], domain)
