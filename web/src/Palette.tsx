@@ -17,7 +17,7 @@ export function Palette({ server, project, onCreate }: { server: ServerInfo; pro
   const back = () => to(view === 'website-repo' ? 'website' : 'root')
   const make = async (c: Record<string, unknown>, deploy: boolean) => { if (busy) return; setBusy(true); await act(() => onCreate(c, deploy)); setBusy(false) }
   const t = q.trim(), low = t.toLowerCase(), website = view === 'website-repo'
-  const R = 20, I = '1.25rem', sw = 1.600
+  const R = 16, I = '1rem', sw = 1.600
   const repoRow = (repo: string, branch = ''): Row => ({ key: 'url', icon: <Icon name="github" size={R} mono />, label: repo, sub: 'Desplegar este repositorio', run: () => make({ type: 'repo', repo, branch, website }, true) })
   let rows: Row[] = []
   if (view === 'root') {

@@ -19,7 +19,7 @@ export async function ensureNetwork(name: string, n: number) {
     if (n > 255 * 40) throw new Error('No quedan subredes privadas libres')
     // Subredes chicas propias: el pool por defecto de Docker se agota cerca de las 30 redes.
     const base = `10.${SUBNET_BASE + (n >> 8)}.${n & 255}`
-    await docker.createNetwork({ Name: name, Driver: 'bridge', Labels: { [LABEL]: '1' }, IPAM: { Driver: 'default', Config: [{ Subnet: `${base}.0/24`, Gateway: `${base}.1` }] } })
+    await docker.createNetwork({ Name: name, Driver: 'bridge', Labels: { [LABEL]: '1' }, IPAM: { Driver: 'default', Config: [{ Subnet: `${base}.0/24`, Gateway: `${base}.1` }] } }).catch(ignore(409)) // otro deploy del mismo entorno la creó recién
   }
 }
 export async function connect(network: string, container: string) {

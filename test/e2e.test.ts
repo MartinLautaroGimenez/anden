@@ -55,6 +55,35 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
       const e2 = await api(`/projects/${p.id}/envs`, 'POST', { name: 'staging', from: p.env }); v = await api(`/envs/${e2.id}`)
       assert.equal(v.services.length, 2); assert.notEqual(v.services[1].config.domains[0], domain)
     }),
+    t.test('panel de Postgres: resumen, extensiones, credenciales, tablas, archivos y logs', async () => {
+      const p = await api('/projects', 'POST', { create: { type: 'template', id: 'postgres' } }), [pg] = p.created, u = `/services/${pg}`
+      const { created: [app] } = await api(`/envs/${p.env}/services`, 'POST', { create: { type: 'image', image: 'nginx:alpine' } })
+      await api(`/services/${app}`, 'PATCH', { config: { vars: { DB: '${{Postgres.DATABASE_URL}}' } } })
+      const { deployed } = await api(`/envs/${p.env}/deploy`, 'POST'); assert.equal((await done(pg, deployed[0])).status, 'ACTIVE'); assert.equal((await done(app, deployed[1])).status, 'ACTIVE')
+      let i = await api(`${u}/pg`); assert.equal(i.stats, 'enable'); assert.equal(i.ssl, true); assert.deepEqual(i.dependents, ['nginx']); assert.ok(i.size > 1e6 && i.max >= 100)
+      await api(`${u}/pg/extensions`, 'POST', { name: 'pg_stat_statements', on: true }); await api(`${u}/pg/extensions`, 'POST', { name: 'citext', on: true })
+      assert.ok((await api(`${u}/pg/extensions`)).find((x: any) => x.name === 'citext').on); await api(`${u}/pg/extensions`, 'POST', { name: 'citext', on: false })
+      await assert.rejects(api(`${u}/pg/extensions`, 'POST', { name: 'no"existe', on: true }))
+      await api(`${u}/tables`, 'POST', { name: 'cli"entes', columns: [{ name: 'id', type: 'id', pk: true }, { name: 'nom"bre', type: 'text', required: true }] })
+      await assert.rejects(api(`${u}/tables`, 'POST', { name: 'x', columns: [{ name: 'a', type: 'text); drop table y' }] }), /inválido/)
+      await api(`${u}/rows`, 'POST', { schema: 'public', table: 'cli"entes', action: 'insert', values: { 'nom"bre': 'Ana' } })
+      for (const by of ['slow', 'calls', 'rows']) assert.ok((await api(`${u}/pg/queries?by=${by}`)).length)
+      // Credenciales: por la red de Docker la contraseña sí se verifica
+      const psql = (url: string, q: string) => { try { return inside(pg, `psql "${url}" -Atc "${q}" 2>&1`) } catch (e: any) { return String(e.stdout ?? e) } }
+      const before = (await api(`${u}/resolved`)).DATABASE_URL; assert.equal(psql(before, 'select 1'), '1')
+      await api(`${u}/pg/reader`, 'POST', { on: true }); const ro = (await api(`${u}/resolved`)).READONLY_DATABASE_URL
+      assert.equal(psql(ro, 'select count(*) from \\"cli\\"\\"entes\\"'), '1'); assert.match(psql(ro, 'set transaction read write; create table z(a int)'), /denied/)
+      assert.deepEqual((await api(`${u}/pg/password`, 'POST', {})).redeployed, ['nginx'])
+      const after = (await api(`${u}/resolved`)).DATABASE_URL; assert.notEqual(after, before); assert.equal(psql(after, 'select 1'), '1'); assert.match(psql(before, 'select 1'), /authentication failed/)
+      const dep = (await api(`/services/${app}/deployments`))[0]; assert.equal((await done(app, dep.id)).status, 'ACTIVE'); assert.equal(inside(app, 'echo $DB'), after)
+      assert.equal((await api(`/envs/${p.env}`)).changes.length, 0)
+      await api(`${u}/pg/reader`, 'POST', { on: false }); assert.match(psql(ro, 'select 1'), /failed/); i = await api(`${u}/pg`); assert.equal(i.reader, false); assert.equal(i.stats, 'on')
+      // Archivos del contenedor
+      const f = `/services/${app}/fs`, put = await fetch(`http://127.0.0.1:${PANEL}/api${f}/file?path=${encodeURIComponent("/tmp/hola 'q.txt")}`, { method: 'PUT', headers: { cookie: getCookie(), 'content-type': 'application/octet-stream' }, body: 'chau' }); assert.equal(put.status, 200)
+      assert.deepEqual(await api(`${f}?path=/tmp`), [{ dir: false, size: 4, name: "hola 'q.txt" }])
+      assert.equal(await (await fetch(`http://127.0.0.1:${PANEL}/api${f}/file?path=${encodeURIComponent("/tmp/hola 'q.txt")}`, { headers: { cookie: getCookie() } })).text(), 'chau'); await assert.rejects(api(`${f}/file?path=/tmp`), /carpeta/); await assert.rejects(api(`${f}?path=/no-existe`))
+      const lg = await api(`/envs/${p.env}/logs?q=ready to accept`); assert.ok(lg.length && lg.every((x: any) => x.service === pg))
+    }),
     t.test('imagen con réplicas, reinicio y baja', async () => {
       const p = await api('/projects', 'POST', { create: { type: 'image', image: 'nginx:alpine' } }), [s] = p.created
       const { domain } = await api(`/services/${s}/domain`, 'POST'); await api(`/services/${s}`, 'PATCH', { config: { replicas: 2, memMb: 64 } })

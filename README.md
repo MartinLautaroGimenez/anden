@@ -64,6 +64,8 @@ Si el repositorio trae `railway.json` o `railway.toml`, Andén lo lee en cada de
 
 Las bases Postgres aceptan conexiones con y sin SSL. El certificado lo genera Andén en cada deploy, así que cifra pero no acredita al servidor: usá `sslmode=require` o `rejectUnauthorized: false`, no `verify-full`. Una base creada antes de esta función lo activa al volver a desplegarla.
 
+En *Resumen* se ven las conexiones, el tamaño y las consultas más lentas (con la extensión `pg_stat_statements`). En *Ajustes* se instalan extensiones, se regenera la contraseña —lo que vuelve a desplegar los servicios que la usan— y se crea un usuario de sólo lectura.
+
 ## Templates
 
 Cada archivo de `templates/` es un template. `${{secret(32)}}` genera una clave, `${{Servicio.VARIABLE}}` conecta servicios y `use:` incluye otro template, `files:` agrega archivos de configuración y `tcp:` publica un puerto.

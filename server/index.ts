@@ -16,6 +16,8 @@ import * as github from './github.ts'
 import * as previews from './previews.ts'
 import * as railway from './railway.ts'
 import * as data from './data.ts'
+import * as pg from './pg.ts'
+import * as files from './files.ts'
 import { running } from './data.ts'
 import * as system from './system.ts'
 import * as agent from './agent.ts'
@@ -266,7 +268,7 @@ app.post('/api/upload/:id', { bodyLimit: 500e6 }, async r => {
 })
 
 /* ---------- Bases de datos ---------- */
-data.routes(app)
+data.routes(app); pg.routes(app); files.routes(app)
 railway.routes(app)
 cloudflare.routes(app); tools.init(app); mcp.routes(app); agent.routes(app)
 
@@ -308,7 +310,7 @@ app.delete('/api/services/:id/files', async r => {
 
 /* ---------- Ajustes y GitHub ---------- */
 app.get('/api/templates', async () => templateViews())
-app.get('/api/server', async r => ({ cpus: os.cpus().length, memMb: Math.floor(os.totalmem() / 1048576), baseDomain: cfg.BASE_DOMAIN, scheme: cfg.PUBLIC_SCHEME, port: cfg.PUBLIC_PORT, tcpHost: cfg.TCP_HOST, github: github.connected(), githubApp: github.app()?.url ?? null, webhookSecret: webhookSecret(), webhookUrl: `${r.protocol}://${r.headers.host}/webhooks/github` }))
+app.get('/api/server', async r => ({ cpus: os.cpus().length, memMb: Math.floor(os.totalmem() / 1048576), baseDomain: cfg.BASE_DOMAIN, scheme: cfg.PUBLIC_SCHEME, port: cfg.PUBLIC_PORT, tcpHost: cfg.TCP_HOST, prefix: cfg.PREFIX, github: github.connected(), githubApp: github.app()?.url ?? null, webhookSecret: webhookSecret(), webhookUrl: `${r.protocol}://${r.headers.host}/webhooks/github` }))
 function webhookSecret() { let s = db.setting('webhook_secret'); if (!s) db.setSetting('webhook_secret', s = crypto.randomBytes(24).toString('hex')); return s }
 app.put('/api/github', async r => {
   const { token } = r.body as any

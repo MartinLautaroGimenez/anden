@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import { Braces, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock, CornerDownRight, Eye, EyeOff, File as FileIcon, Folder, Globe, KeyRound, LoaderCircle, Maximize2, Play, Plug, Plus, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { Braces, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock, Copy as CopyIcon, CornerDownRight, Eye, EyeOff, File as FileIcon, Folder, Globe, KeyRound, LoaderCircle, Maximize2, Play, Plug, Plus, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { act, ago, api, askClaude, bytes, copy, record, usePoll, ws, type Config, type Ctx, type Deployment, type MetricPoint, type ServiceView } from './api.ts'
+import { FsDrawer } from './Database.tsx'
 import { Avatar, Btn, CopyBtn, Icon, Item, Menu, Modal } from './ui.tsx'
 
 type P = Ctx & { s: ServiceView }
@@ -15,10 +16,12 @@ export const patch = (c: Ctx, id: string, config: Partial<Config>) => act(async 
 })
 
 /* ---------- Deployments ---------- */
-type Dep = Omit<Deployment, 'config' | 'base' | 'repoFile' | 'containers'> & { replicas: number; builder: string }
+export type Dep = Omit<Deployment, 'config' | 'base' | 'repoFile' | 'containers'> & { replicas: number; builder: string }
 const STATUS: Record<string, string> = { QUEUED: 'EN COLA', BUILDING: 'COMPILANDO', DEPLOYING: 'DESPLEGANDO', ACTIVE: 'ACTIVO', SLEEPING: 'DORMIDO', COMPLETED: 'TERMINADO', CRASHED: 'CAÍDO', FAILED: 'FALLÓ', REMOVED: 'QUITADO', SKIPPED: 'OMITIDO' }, VIA: Record<string, string> = { panel: 'el panel', redeploy: 'el panel', rollback: 'vuelta atrás' }
-const BUSY = ['QUEUED', 'BUILDING', 'DEPLOYING'], LIVE = ['ACTIVE', 'SLEEPING', 'CRASHED', 'COMPLETED']
-export function Deployments({ s, server, reload }: P) {
+const BUSY = ['QUEUED', 'BUILDING', 'DEPLOYING']
+export const LIVE = ['ACTIVE', 'SLEEPING', 'CRASHED', 'COMPLETED']
+export const Deployments = (p: P) => <DepList {...p} />
+export function DepList({ s, server, reload, bare }: P & { bare?: boolean }) {
   const { data, reload: again } = usePoll<Dep[]>(`/services/${s.id}/deployments`, 1500)
   const [open, setOpen] = useState<{ d: Dep; tab: 'build' | 'deploy' } | null>(null), [hist, setHist] = useState(true), [skipped, setSkipped] = useState(true)
   if (!data) return <p className="dim pad">Cargando…</p>
@@ -32,8 +35,8 @@ export function Deployments({ s, server, reload }: P) {
       <Menu label="Acciones del deploy"><Item onClick={() => setOpen({ d, tab: 'build' })}>Logs de compilación</Item><Item onClick={() => setOpen({ d, tab: 'deploy' })}>Logs de la app</Item>{!busy && <Item onClick={() => doIt(d, d.status === 'REMOVED' ? 'rollback' : 'redeploy', 'Desplegando')}>{d.status === 'REMOVED' ? 'Volver a esta versión' : 'Volver a desplegar'}</Item>}{live && <>{d.status !== 'SLEEPING' && <Item onClick={() => doIt(d, 'restart', 'Reiniciado')}>Reiniciar</Item>}<Item danger onClick={() => doIt(d, 'remove', 'Deploy quitado')}>Quitar</Item></>}</Menu></div>
     {top.includes(d) && <div className="dep-foot">{busy ? <LoaderCircle size="1rem" className="spin" /> : ['ACTIVE', 'SLEEPING', 'COMPLETED'].includes(d.status) ? <CircleCheck size="1rem" /> : <CircleAlert size="1rem" />}<span>{busy ? { QUEUED: 'Esperando en la cola', BUILDING: 'Compilando la imagen', DEPLOYING: 'Arrancando y comprobando que responda' }[d.status as 'QUEUED'] : d.status === 'ACTIVE' ? 'Deploy exitoso' : d.status === 'SLEEPING' ? 'Dormido. La próxima visita lo despierta.' : d.status === 'COMPLETED' ? 'El proceso terminó' : d.error ?? 'El contenedor se detuvo de golpe'}</span></div>}
   </article> }
-  return <div className="body">
-    <div className="dep-info">{s.config.domains[0] ? <a href={`${server.scheme}://${s.config.domains[0]}${server.port}`} target="_blank" rel="noreferrer"><Globe size=".9375rem" />{s.config.domains[0]}</a> : <span className="dim"><Globe size=".9375rem" />No está expuesto a internet</span>}<span className="dim right">{s.config.cron ? <><Clock size=".875rem" />{s.config.cron} UTC</> : `${s.config.replicas} réplica${s.config.replicas > 1 ? 's' : ''}`}</span></div>
+  return <div className={bare ? '' : 'body'}>
+    {!bare && <div className="dep-info">{s.config.domains[0] ? <a href={`${server.scheme}://${s.config.domains[0]}${server.port}`} target="_blank" rel="noreferrer"><Globe size=".9375rem" />{s.config.domains[0]}</a> : <span className="dim"><Globe size=".9375rem" />No está expuesto a internet</span>}<span className="dim right">{s.config.cron ? <><Clock size=".875rem" />{s.config.cron} UTC</> : `${s.config.replicas} réplica${s.config.replicas > 1 ? 's' : ''}`}</span></div>}
     {top.map(card)}
     {!data.length && <div className="empty"><p>Todavía no hay deploys</p><span className="dim">Revisá los ajustes y tocá Desplegar.</span></div>}
     {!!rest.length && <><div className="hist"><button type="button" onClick={() => setHist(!hist)} aria-expanded={hist}>{hist ? <ChevronDown size="1rem" /> : <ChevronRight size="1rem" />}HISTORIAL</button>{data.some(d => d.status === 'SKIPPED') && <button type="button" className="dim right" onClick={() => setSkipped(!skipped)}>{skipped ? 'Ocultar' : 'Mostrar'} omitidos</button>}</div>{hist && rest.map(card)}</>}
@@ -46,13 +49,14 @@ function Line({ text, time }: { text: string; time: boolean }) {
   let cls = ''
   return <div>{m && <time>{new Date(m[1]).toLocaleTimeString()}</time>}<span>{parts.map((p, i) => { if (i % 2) { cls = p.split(';').map(c => COLORS[c]).find(Boolean) ?? ''; return null } return p && <span key={i} className={cls}>{p.replace(/\x1b\[[\d;?]*[A-Za-z]/g, '')}</span> })}</span></div>
 }
-function Logs({ d, tab, onClose }: { d: Dep; tab: 'build' | 'deploy'; onClose: () => void }) {
+const Logs = ({ d, tab, onClose }: { d: Dep; tab: 'build' | 'deploy'; onClose: () => void }) => <Modal wide title={d.message} onClose={onClose}><LogView d={d} tab={tab} /></Modal>
+export function LogView({ d, tab }: { d: Dep; tab: 'build' | 'deploy' }) {
   const [t, setT] = useState(tab), [text, setText] = useState(''), [q, setQ] = useState(''), ref = useRef<HTMLDivElement>(null), stick = useRef(true), live = LIVE.includes(d.status)
   useEffect(() => { setText(''); let buf = '', raf = 0; const k = ws(`/${t === 'build' ? 'build' : 'logs'}/${d.id}`); k.onmessage = e => { buf += e.data; if (!raf) raf = requestAnimationFrame(() => { raf = 0; const b = buf; buf = ''; setText(o => (o + b).slice(-1_000_000)) }) }; return () => { k.close(); cancelAnimationFrame(raf) } }, [t, d.id, live])
   useEffect(() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight }, [text])
   const all = useMemo(() => text.split('\n').filter((l, i, a) => l || i < a.length - 1), [text]), lines = (q ? all.filter(l => l.toLowerCase().includes(q.toLowerCase())) : all).slice(-4000)
-  return <Modal wide title={d.message} onClose={onClose}><div className="log-bar"><div className="seg">{(['build', 'deploy'] as const).map(x => <button type="button" key={x} aria-pressed={t === x} onClick={() => setT(x)}>{x === 'build' ? 'Compilación' : 'App'}</button>)}</div><label className="search"><Search size=".9375rem" /><input aria-label="Filtrar logs" placeholder="Filtrar logs" value={q} onChange={e => setQ(e.target.value)} /></label><CopyBtn text={lines.join('\n')} /></div>
-    <div className="logs" ref={ref} onScroll={e => { const x = e.currentTarget; stick.current = x.scrollHeight - x.scrollTop - x.clientHeight < 40 }}>{lines.length ? lines.map((l, i) => <Line key={i} text={l} time={t === 'deploy'} />) : <span className="dim">Todavía no hay logs</span>}</div></Modal>
+  return <><div className="log-bar"><div className="seg">{(['build', 'deploy'] as const).map(x => <button type="button" key={x} aria-pressed={t === x} onClick={() => setT(x)}>{x === 'build' ? 'Compilación' : 'App'}</button>)}</div><label className="search"><Search size=".9375rem" /><input aria-label="Filtrar logs" placeholder="Filtrar logs" value={q} onChange={e => setQ(e.target.value)} /></label><CopyBtn text={lines.join('\n')} /></div>
+    <div className="logs" ref={ref} onScroll={e => { const x = e.currentTarget; stick.current = x.scrollHeight - x.scrollTop - x.clientHeight < 40 }}>{lines.length ? lines.map((l, i) => <Line key={i} text={l} time={t === 'deploy'} />) : <span className="dim">Todavía no hay logs</span>}</div></>
 }
 
 /* ---------- Variables ---------- */
@@ -124,23 +128,23 @@ export function RangeMenu({ range, set }: { range: number; set: (n: number) => v
 export function Metrics(p: P) { const [r, set] = useState(15); return <div className="body wide"><div className="met-bar"><RangeMenu range={r} set={set} /></div><MetricsGrid s={p.s} server={p.server} range={r} /></div> }
 
 /* ---------- Consola ---------- */
-export function Console({ s }: P) {
+export function Console({ s, server }: P) {
   const ref = useRef<HTMLDivElement>(null), wrap = useRef<HTMLDivElement>(null), [st, setSt] = useState<'Conectando…' | 'Conectado' | 'Desconectado'>('Conectando…'), [n, setN] = useState(0)
   useEffect(() => {
-    const t = new XTerm({ fontFamily: "'JetBrains Mono Variable', monospace", fontSize: innerWidth > 700 ? 12 : 13, cursorBlink: true, theme: { background: '#13151f', foreground: '#e6e4ee', cursor: '#a667e8', selectionBackground: '#4b2d6b' } }), fit = new FitAddon(); t.loadAddon(fit); t.open(ref.current!); fit.fit()
+    const t = new XTerm({ fontFamily: "'JetBrains Mono Variable', monospace", fontSize: 13, cursorBlink: true, theme: { background: '#13151f', foreground: '#e6e4ee', cursor: '#a667e8', selectionBackground: '#4b2d6b' } }), fit = new FitAddon(); t.loadAddon(fit); t.open(ref.current!); fit.fit()
     setSt('Conectando…'); const k = ws(`/console/${s.id}`), size = () => { fit.fit(); if (k.readyState === 1) k.send(JSON.stringify({ cols: t.cols, rows: t.rows })) }
     k.binaryType = 'arraybuffer'; k.onopen = () => { t.focus() }; k.onmessage = e => { setSt('Conectado'); setTimeout(size, 0); k.onmessage = m => t.write(typeof m.data === 'string' ? m.data : new Uint8Array(m.data)); t.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data)) }; k.onclose = () => setSt('Desconectado')
     t.onData(d => k.readyState === 1 && k.send(JSON.stringify({ d }))); const o = new ResizeObserver(size); o.observe(ref.current!)
     return () => { o.disconnect(); k.onclose = null; k.close(); t.dispose() }
   }, [s.id, n])
-  return <div className="console" ref={wrap}><div className="con-bar"><code className="dim">{s.latest?.id.slice(0, 8)}</code><span className="right" />{st === 'Desconectado' && <Btn onClick={() => setN(n + 1)}>Reconectar</Btn>}<button type="button" onClick={() => void wrap.current?.requestFullscreen()}><Maximize2 size=".8125rem" />Pantalla completa</button><span className={`dot ${st === 'Conectado' ? 'ok' : st === 'Desconectado' ? 'bad' : 'warn'}`} />{st}</div><div className="term" ref={ref} /></div>
+  return <div className="console" ref={wrap}><div className="con-bar"><code className="dim">{s.latest?.id.slice(0, 8)}</code><span className="right" />{st === 'Desconectado' && <Btn onClick={() => setN(n + 1)}>Reconectar</Btn>}<button type="button" title="Para pegar en la terminal de tu servidor" onClick={() => void copy(`docker exec -it $(docker ps -q -f label=${server.prefix}.service=${s.id} | head -n1) sh`)}><CopyIcon size=".8125rem" />Copiar comando</button><button type="button" onClick={() => void wrap.current?.requestFullscreen()}><Maximize2 size=".8125rem" />Pantalla completa</button><span className={`dot ${st === 'Conectado' ? 'ok' : st === 'Desconectado' ? 'bad' : 'warn'}`} />{st}</div><div className="term" ref={ref} />{s.status === 'ACTIVE' && <FsDrawer s={s} />}</div>
 }
 
 /* ---------- Datos ---------- */
-type Cell = string | null
-type Res = { columns: string[]; rows: Cell[][]; keys?: string[] }
-type Edit = { save: (row: Cell[], col: string, v: Cell) => Promise<unknown>; del: (row: Cell[]) => void; add: (v: Record<string, string>) => Promise<unknown>; adding: boolean; close: () => void }
-function Grid({ r, edit }: { r: Res; edit?: Edit }) {
+export type Cell = string | null
+export type Res = { columns: string[]; rows: Cell[][]; keys?: string[] }
+export type Edit = { save: (row: Cell[], col: string, v: Cell) => Promise<unknown>; del: (row: Cell[]) => void; add: (v: Record<string, string>) => Promise<unknown>; adding: boolean; close: () => void }
+export function Grid({ r, edit }: { r: Res; edit?: Edit }) {
   const [at, setAt] = useState<[number, number] | null>(null), can = edit && !!r.keys?.length
   return <div className="grid-wrap"><table><thead><tr>{r.columns.map((c, i) => <th key={i}>{c}{r.keys?.includes(c) && <KeyRound size=".6875rem" aria-label="Clave primaria" />}</th>)}{can && <th aria-label="Acciones" />}</tr></thead><tbody>
     {edit?.adding && <NewRow r={r} edit={edit} />}
@@ -155,19 +159,6 @@ function NewRow({ r, edit }: { r: Res; edit: Edit }) {
   const [v, set] = useState<Record<string, string>>({}), save = () => void edit.add(v)
   return <tr className="new-row">{r.columns.map((c, i) => <td key={c}><input aria-label={`Nuevo valor de ${c}`} placeholder="por defecto" autoFocus={!i} value={v[c] ?? ''} onChange={e => { const n = { ...v }; if (e.target.value) n[c] = e.target.value; else delete n[c]; set(n) }} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') save(); if (e.key === 'Escape') edit.close() }} /></td>)}<td className="act"><Btn kind="icon" aria-label="Guardar fila" onClick={save}><Check size=".9375rem" /></Btn></td></tr>
 }
-export function Data({ s }: P) {
-  const { data, error, reload } = usePoll<{ schema: string; name: string }[]>(s.status === 'ACTIVE' ? `/services/${s.id}/tables` : null), [t, setT] = useState<{ schema: string; name: string } | null>(null), [off, setOff] = useState(0), [q, setQ] = useState(''), [res, setRes] = useState<Res | null>(null), [busy, setBusy] = useState(false)
-  const rows = usePoll<Res>(t ? `/services/${s.id}/rows?schema=${encodeURIComponent(t.schema)}&table=${encodeURIComponent(t.name)}&offset=${off}` : null)
-  if (s.status !== 'ACTIVE') return <div className="empty"><p>La base de datos no está corriendo</p></div>
-  const [adding, setAdding] = useState(false)
-  const send = (x: object, m: string) => act(async () => { await api(`/services/${s.id}/rows`, 'POST', { schema: t!.schema, table: t!.name, ...x }); await rows.reload(); return true }, m)
-  const key = (x: Cell[]) => Object.fromEntries(rows.data!.keys!.map(k => [k, x[rows.data!.columns.indexOf(k)]]))
-  const edit: Edit = { adding, close: () => setAdding(false), save: (x, c, v) => send({ action: 'update', key: key(x), values: { [c]: v } }, 'Guardado'), del: x => { if (confirm('¿Borrar esta fila?')) void send({ action: 'delete', key: key(x) }, 'Fila borrada') }, add: async v => { if (await send({ action: 'insert', values: v }, 'Fila agregada')) setAdding(false) } }
-  const runSql = async () => { if (!q.trim() || busy) return; setBusy(true); const r = await act(() => api<Res>(`/services/${s.id}/sql`, 'POST', { query: q }), 'Consulta ejecutada'); if (r) { setRes(r); void reload(); void rows.reload() } setBusy(false) }
-  return <div className="data"><nav aria-label="Tablas"><button type="button" aria-current={!t} onClick={() => setT(null)}><Play size=".875rem" />Consulta SQL</button><h4>Tablas</h4>{error && <p className="danger-text">{error}</p>}{data?.map(x => <button type="button" key={`${x.schema}.${x.name}`} aria-current={t?.name === x.name && t.schema === x.schema} onClick={() => { setT(x); setOff(0); setAdding(false) }}>{x.schema !== 'public' && s.icon === 'postgres' ? `${x.schema}.` : ''}{x.name}</button>)}{data && !data.length && <p className="dim">Todavía no hay tablas</p>}</nav>
-    <div>{t ? <><div className="data-bar"><b>{t.name}</b>{rows.data && <span className="dim">{rows.data.keys?.length ? 'Hacé doble clic en una celda para editarla.' : 'Sólo lectura: esta tabla no tiene clave primaria.'}</span>}<span className="right" /><Btn onClick={() => setAdding(true)}><Plus size=".875rem" />Fila</Btn><Btn disabled={!off} onClick={() => setOff(off - 100)}>Anterior</Btn><Btn disabled={(rows.data?.rows.length ?? 0) < 100} onClick={() => setOff(off + 100)}>Siguiente</Btn></div>{rows.data ? <Grid key={`${t.schema}.${t.name}.${off}`} r={rows.data} edit={edit} /> : <p className="dim pad">{rows.error || 'Cargando…'}</p>}</> : <><textarea className="input mono" rows={6} aria-label="SQL" placeholder="SELECT now();" spellCheck={false} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void runSql() }} /><div className="data-bar"><span className="dim">Ctrl+Enter para ejecutar. Hasta 500 filas.</span><span className="right" /><Btn kind="primary" disabled={busy} onClick={runSql}><Play size=".875rem" />Ejecutar</Btn></div>{res && <Grid r={res} />}</>}</div></div>
-}
-
 /* ---------- Bucket ---------- */
 export function Files({ s }: P) {
   const [path, setPath] = useState(''), { data, error, reload } = usePoll<{ name: string; dir: boolean; size: number; modified: string }[]>(s.status === 'ACTIVE' ? `/services/${s.id}/files?path=${encodeURIComponent(path)}` : null), [busy, setBusy] = useState(false), inp = useRef<HTMLInputElement>(null)

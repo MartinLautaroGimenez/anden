@@ -48,7 +48,7 @@ export function usePoll<T>(path: string | null, ms = 0): { data: T | null; error
   useEffect(() => { void reload(); if (!ms) return; const t = setInterval(() => { if (!document.hidden) void reload() }, ms); return () => clearInterval(t) }, [reload, ms])
   return { data: s.path === path ? s.data : null, error: s.path === path ? s.error : '', reload }
 }
-export interface ServerInfo { cpus: number; memMb: number; baseDomain: string; scheme: string; port: string; tcpHost: string; github: string | null; githubApp: string | null; webhookSecret: string; webhookUrl: string }
+export interface ServerInfo { cpus: number; memMb: number; baseDomain: string; scheme: string; port: string; tcpHost: string; prefix: string; github: string | null; githubApp: string | null; webhookSecret: string; webhookUrl: string }
 export interface Ctx { env: EnvView; reload: () => Promise<void>; server: ServerInfo }
 export const ws = (p: string) => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws${p}`)
 export const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); for (const [n, u] of [[86400, 'día'], [3600, 'hora'], [60, 'minuto']] as const) if (s >= n) { const x = Math.floor(s / n); return `hace ${x} ${u}${x > 1 ? 's' : ''}` } return 'recién' }

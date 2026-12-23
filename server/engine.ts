@@ -136,7 +136,7 @@ async function execute(id: string) {
       ...(s.kind === 'sandbox' ? { Entrypoint: ['/bin/sh', '-c', 'trap exit TERM; while :; do sleep 3600 & wait $!; done'] }
         : src.type === 'function' ? { WorkingDir: '/app', Entrypoint: [], Cmd: ['bun', 'run', '/app/index.tsx'] }
         : c.start ? { Entrypoint: ['/bin/sh', '-c', c.start], Cmd: [] }
-        : cert ? { Entrypoint: PG_SSL_ENTRY, Cmd: own }
+        : cert ? { Entrypoint: PG_SSL_ENTRY, Cmd: /^(docker\.io\/)?(library\/)?(postgres|pgvector\/pgvector):/.test(image!) && !own.some(a => a.startsWith('shared_preload_libraries=')) ? [...own, '-c', 'shared_preload_libraries=pg_stat_statements'] : own }
         : c.args.length ? { Cmd: c.args.map(a => resolver.text(s, a)) } : {}),
       HostConfig: {
         NetworkMode: netName(e.id), Init: !/\/init\b/.test(`${info.Config.Entrypoint ?? ''} ${c.start}`), SecurityOpt: ['no-new-privileges'], PidsLimit: 4096,

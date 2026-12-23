@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, CircleCheck, FileText, Code, ExternalLink, GitBranch, Globe, HardDrive, Hammer, Network, Plus, Rocket, Scaling, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
+import { Blocks, CircleArrowUp, CircleCheck, Plug, FileText, Code, ExternalLink, GitBranch, Globe, HardDrive, Hammer, Network, Plus, Rocket, Scaling, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
 import { act, api, usePoll, type Config, type Ctx, type ServiceView } from './api.ts'
 import { Btn, Confirm, CopyBtn, Field, Icon, Toggle } from './ui.tsx'
 import { patch } from './Tabs.tsx'
+import { PgConnection, PgExtensions, usePg } from './Database.tsx'
 
-const Sec = ({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) => <section className="sec"><span className="sec-i">{icon}</span><h2>{title}</h2>{children}</section>
+const Sec = ({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) => <section className="sec" data-t={title}><span className="sec-i">{icon}</span><h2>{title}</h2>{children}</section>
 const Row = ({ t, d, children, q }: { t: string; d?: ReactNode; children: ReactNode; q: string }) => q && !`${t} ${typeof d === 'string' ? d : ''}`.toLowerCase().includes(q) ? null : <div className="row"><h4>{t}</h4>{d && <p>{d}</p>}{children}</div>
 
 function Range({ label, max, value, step, fmt, onSave }: { label: string; max: number; value: number; step: number; fmt: (n: number) => string; onSave: (n: number) => void }) {
@@ -24,7 +25,9 @@ export function ServiceSettings({ s, onClose, ...c }: Ctx & { s: ServiceView; on
   const code = src.type === 'repo' || src.type === 'upload', web = !['database', 'sandbox'].includes(s.kind), ip = !/[a-z]/i.test(c.server.tcpHost)
   const list = (k: 'watch', v: string) => save({ [k]: v.split('\n').map(x => x.trim()).filter(Boolean) })
   const cmd = tok.data && `tar --exclude=node_modules --exclude=.git -czf - . | curl --fail-with-body -X POST -H "Authorization: Bearer ${tok.data.token}" -H "Content-Type: application/octet-stream" --data-binary @- ${location.origin}/api/upload/${s.id}`
-  return <div className="body settings"><input className="input" placeholder="Filtrar ajustes…" aria-label="Filtrar ajustes" value={filter} onChange={e => setFilter(e.target.value)} />
+  const pg = usePg(s), box = useRef<HTMLDivElement>(null), [toc, setToc] = useState<string[]>([])
+  useEffect(() => { const t = [...box.current!.querySelectorAll<HTMLElement>('.sec')].map(x => x.dataset.t!); setToc(o => o.join() === t.join() ? o : t) })
+  return <div className="body settings" ref={box}><nav className="toc" aria-label="Secciones">{toc.map(t => <button type="button" key={t} onClick={() => box.current!.querySelector(`[data-t="${t}"]`)?.scrollIntoView({ behavior: 'smooth' })}>{t}</button>)}</nav><input className="input" placeholder="Filtrar ajustes…" aria-label="Filtrar ajustes" value={filter} onChange={e => setFilter(e.target.value)} />
     {s.repoFile && !!Object.keys(s.repoFile.set).length && <div className="rfile"><p><FileText size="1rem" />Tu repositorio tiene un <code>{s.repoFile.name}</code>. Estos valores vienen de ahí y reemplazan a los de abajo:</p><dl>{Object.entries(s.repoFile.set).map(([k, v]) => <div key={k}><dt>{k}</dt><dd><code>{v || '(vacío)'}</code></dd></div>)}</dl>{!!s.repoFile.ignored.length && <p className="dim">Sin efecto acá: {s.repoFile.ignored.join(', ')}</p>}</div>}
     <div className="secs">
       <Sec icon={<Code size="1rem" />} title="Origen">
@@ -37,6 +40,9 @@ export function ServiceSettings({ s, onClose, ...c }: Ctx & { s: ServiceView; on
         {src.type === 'image' && s.kind !== 'bucket' && <Row q={q} t="Imagen de origen"><div className="boxed"><Icon name="docker" size={18} /><Field aria-label="Imagen" value={src.image} onSave={v => save({ source: { type: 'image', image: v } })} /></div></Row>}
         {src.type === 'upload' && <Row q={q} t="Subir desde tu computadora" d="Ejecutá esto dentro de la carpeta de tu proyecto (Linux, macOS o Git Bash). Cada vez que lo ejecutás se despliega una versión nueva. El token permite desplegar en este servicio: no lo compartas."><div className="cmd"><code>{cmd ?? 'Cargando…'}</code>{cmd && <CopyBtn text={cmd} />}</div></Row>}
       </Sec>
+      {s.kind === 'database' && s.icon === 'postgres' && !s.isNew && !q && <><Sec icon={<Plug size="1rem" />} title="Conexión"><PgConnection s={s} pg={pg} reload={c.reload} /></Sec>
+        <Sec icon={<CircleArrowUp size="1rem" />} title="Versión"><p className="row">{pg.data ? `PostgreSQL ${pg.data.version}${pg.data.ssl ? ', con SSL' : '. Volvé a desplegarla para activar SSL'}.` : 'La base tiene que estar corriendo.'}</p></Sec>
+        <Sec icon={<Blocks size="1rem" />} title="Extensiones"><PgExtensions s={s} pg={pg} /></Sec></>}
       <Sec icon={<Network size="1rem" />} title="Red">
         {web && <Row q={q} t="Red pública" d="Entrá a tu aplicación por HTTP con estos dominios"><div className="doms">{g.domains.map(d => <div key={d}><CircleCheck size="1rem" className="c-green" /><a href={`${c.server.scheme}://${d}${c.server.port}`} target="_blank" rel="noreferrer">{d}</a><CopyBtn text={d} /><Btn kind="icon" aria-label={`Quitar ${d}`} onClick={() => save({ domains: g.domains.filter(x => x !== d) })}><Trash2 size=".9375rem" /></Btn></div>)}</div>
           {custom !== null ? <form className="inline" onSubmit={e => { e.preventDefault(); void save({ domains: [...g.domains, custom] }).then(() => setCustom(null)) }}><input className="input" autoFocus aria-label="Dominio propio" placeholder="app.example.com" value={custom} onChange={e => setCustom(e.target.value)} /><Btn kind="primary" type="submit">Agregar</Btn><Btn kind="icon" aria-label="Cancelar" onClick={() => setCustom(null)}><X size="1rem" /></Btn></form> : <div className="btns"><Btn kind="accent" onClick={() => void again(() => api(`/services/${s.id}/domain`, 'POST'))}><Zap size=".875rem" />Generar dominio</Btn><Btn kind="accent" onClick={() => setCustom('')}><Plus size=".9375rem" />Dominio propio</Btn></div>}
