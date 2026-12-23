@@ -14,6 +14,12 @@ test('resuelve referencias entre servicios, compartidas y anidadas', () => {
   assert.deepEqual(references(app, [db, app]), ['1'])
   assert.equal(renameRefs('${{My DB.URL}} ${{X}}', 'My DB', 'pg'), '${{pg.URL}} ${{X}}')
 })
+test('da las variables de Railway que las apps usan para encontrar el volumen', () => {
+  const a = svc('1', 'app', { RAILWAY_SERVICE_NAME: 'propio' }); a.config.volumes = [{ name: 'datos', mount: '/data' }]; a.config.domains = ['a.example.com']
+  const v = new Resolver([a], env, 'p').vars(a)
+  assert.deepEqual([v.RAILWAY_VOLUME_MOUNT_PATH, v.ANDEN_VOLUME_MOUNT_PATH, v.RAILWAY_ENVIRONMENT_NAME, v.RAILWAY_ENVIRONMENT_ID, v.RAILWAY_PUBLIC_DOMAIN, v.RAILWAY_SERVICE_NAME], ['/data', '/data', 'production', 'e', 'a.example.com', 'propio'])
+  assert.equal(new Resolver([svc('2', 'b', {})], env, 'p').vars(svc('2', 'b', {})).RAILWAY_VOLUME_MOUNT_PATH, undefined)
+})
 test('detecta ciclos y referencias rotas', () => {
   const a = svc('1', 'a', { X: '${{b.X}}' }), b = svc('2', 'b', { X: '${{a.X}}' })
   assert.throws(() => new Resolver([a, b], env, 'p').vars(a), /circular/)

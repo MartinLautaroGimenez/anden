@@ -42,6 +42,8 @@ Instalá con `git clone`: Andén avisa cuando hay una versión nueva y se actual
 
 ## Mudarse desde Railway
 
+Cada servicio recibe también las variables de Railway equivalentes (`RAILWAY_VOLUME_MOUNT_PATH`, `RAILWAY_ENVIRONMENT_NAME`, `RAILWAY_PUBLIC_DOMAIN`…), así una app hecha para Railway encuentra su volumen sin cambios.
+
 *Nuevo → Importar desde Railway* copia servicios, variables, referencias y, si querés, los datos de Postgres. Sólo lee de Railway. Los servicios quedan listos sin arrancar, para que nada corra dos veces. No se copian: archivos de volúmenes, buckets, funciones ni datos de MySQL, Redis y MongoDB; el informe final indica qué revisar.
 
 ## railway.json

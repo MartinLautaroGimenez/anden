@@ -112,6 +112,11 @@ export function providedVars(s: Service, projectName: string, envName: string): 
   }
   if (c.domains[0]) { o.ANDEN_PUBLIC_DOMAIN = c.domains[0]; o.ANDEN_PUBLIC_URL = `${PUBLIC_SCHEME}://${c.domains[0]}${PUBLIC_PORT}` }
   if (c.tcp) { o.ANDEN_TCP_PROXY_DOMAIN = TCP_HOST; o.ANDEN_TCP_PROXY_PORT = String(c.tcp.hostPort) }
+  if (c.volumes[0]) { o.ANDEN_VOLUME_NAME = c.volumes[0].name; o.ANDEN_VOLUME_MOUNT_PATH = c.volumes[0].mount }
+  // Muchas apps se guían por las variables de Railway; sin ellas algunas guardan los datos fuera del volumen y se pierden en cada deploy.
+  for (const [k, v] of Object.entries(o)) o[k.replace('ANDEN_', 'RAILWAY_')] = v
+  Object.assign(o, { RAILWAY_ENVIRONMENT: envName, RAILWAY_ENVIRONMENT_ID: s.env_id })
+  delete o.RAILWAY_PUBLIC_URL; if (c.domains[0]) o.RAILWAY_STATIC_URL = c.domains[0]
   if (!c.vars.PORT && (c.source.type !== 'image' || c.port)) o.PORT = String(c.port ?? 3000)
   return o
 }
