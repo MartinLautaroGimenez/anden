@@ -64,7 +64,7 @@ export function deployEnv(envId: string, only?: string[]): string[] {
     const same = JSON.stringify(s.config) === JSON.stringify(s.deployed)
     const reuse = !same && !!live?.image && !!s.deployed && s.config.source.type !== 'image' && !needsBuild(live.config, { ...s.config, ...live.repoFile?.patch })
     const dep = enqueue(s, {
-      message: live && reuse ? live.message : s.config.source.type === 'image' ? s.config.source.image : live ? 'Deploy changes' : 'Initial deploy', via: 'panel',
+      message: live && reuse ? live.message : s.config.source.type === 'image' ? s.config.source.image : live ? 'Despliegue de cambios' : 'Primer deploy', via: 'panel',
       ...(reuse ? { image: live!.image, sha: live!.sha, author: live!.author, repoFile: live!.repoFile } : {}),
       after: deps(id).map(d => jobs.get(d)).filter(x => !!x),
     })
@@ -96,8 +96,8 @@ async function execute(id: string) {
       image = src.type === 'image' ? src.image : FUNCTION_IMAGE
       if (!image.includes('@') && !/:[^/]+$/.test(image)) image += ':latest'
       if (src.type === 'image' || !await hasImage(image)) {
-        step(`Pulling ${image}`)
-        await pull(image, log).catch(async err => { if (await hasImage(image!)) log(`Pull failed (${err.message}); using the local copy\n`); else throw err })
+        step(`Descargando ${image}`)
+        await pull(image, log).catch(async err => { if (await hasImage(image!)) log(`Falló la descarga (${err.message}); se usa la copia local\n`); else throw err })
       }
     } else if (!image || !await hasImage(image)) {
       const last = db.deployments(s.id).find(x => x.id !== id && x.sha && ['ACTIVE', 'SLEEPING', 'CRASHED', 'COMPLETED', 'REMOVED'].includes(x.status))
@@ -106,18 +106,18 @@ async function execute(id: string) {
         if (co.sha) db.patchDeployment(id, { sha: co.sha, author: co.author, message: co.message })
         const rf = readRepoFile(co.dir, d.base, e)
         s.config = c = rf?.config ?? d.base
-        if (rf) { co.dockerfile = rf.dockerfile; log(`Using ${rf.file.name}: ${Object.entries(rf.file.set).map(([k, v]) => `${k} = ${v}`).join(', ') || 'no settings'}\n${rf.file.ignored.length ? `Not supported, ignored: ${rf.file.ignored.join(', ')}\n` : ''}`) }
+        if (rf) { co.dockerfile = rf.dockerfile; log(`Usando ${rf.file.name}: ${Object.entries(rf.file.set).map(([k, v]) => `${k} = ${v}`).join(', ') || 'sin ajustes'}\n${rf.file.ignored.length ? `Sin efecto acá, se ignora: ${rf.file.ignored.join(', ')}\n` : ''}`) }
         db.saveRepoFile(id, rf?.file ?? null)
         if (d.via === 'GitHub' && c.watch.length && co.changed && !watchMatches(c.watch, co.changed)) {
-          log('No changes in the watch paths. Skipping.\n')
+          log('No hay cambios en las rutas vigiladas. Se omite.\n')
           db.patchDeployment(id, { status: 'SKIPPED', finished: Date.now() }); return
         }
         image = imgName(s.id, id)
         await slot(() => build(co, c, vars, image!, log))
       } finally { fs.rmSync(co.dir, { recursive: true, force: true }) }
-    } else { step('Reusing the existing image'); if (d.repoFile) s.config = c = applyPatch(d.base, d.repoFile.patch) }
+    } else { step('Reutilizando la imagen existente'); if (d.repoFile) s.config = c = applyPatch(d.base, d.repoFile.patch) }
     const info = await hasImage(image)
-    if (!info) throw new Error(`Image ${image} not found`)
+    if (!info) throw new Error(`La imagen ${image} no existe`)
 
     const exposed = Object.keys(info.Config.ExposedPorts ?? {}).filter(x => x.endsWith('/tcp')).map(x => parseInt(x)).sort((a, b) => a - b)
     const port = c.port ?? (Number(vars.PORT) || (src.type === 'image' ? exposed[0] ?? null : 3000))
@@ -151,7 +151,7 @@ async function execute(id: string) {
     }
 
     if (c.preDeploy) {
-      step(`Pre-deploy: ${c.preDeploy}`)
+      step(`Previo al deploy: ${c.preDeploy}`)
       const name = `${PREFIX}-${s.id}-${id}-pre`, o = spec(name, { Entrypoint: ['/bin/sh', '-c', c.preDeploy], Cmd: [] })
       o.HostConfig = { ...o.HostConfig, RestartPolicy: { Name: 'no' }, PortBindings: {} }
       await make(o); await docker.getContainer(name).start()
@@ -159,31 +159,31 @@ async function execute(id: string) {
       l.stream.on('data', x => log(String(x)))
       const r = await docker.getContainer(name).wait()
       await removeContainer(name, 0); created = []
-      if (r.StatusCode) throw new Error(`The pre-deploy command failed with code ${r.StatusCode}`)
+      if (r.StatusCode) throw new Error(`El comando previo al deploy falló con código ${r.StatusCode}`)
     }
 
     const old = db.deployments(s.id, 1000).filter(x => x.id !== id && x.containers.length)
     // Dos contenedores no pueden compartir datos ni puerto: en ese caso primero se detiene el anterior.
     const exclusive = c.volumes.length > 0 || !!c.tcp || old.some(o => o.config.tcp || o.config.volumes.length) || !!c.cron
     if (exclusive && old.length) {
-      step('Stopping the previous deployment')
+      step('Deteniendo el deploy anterior')
       for (const o of old) for (const n of o.containers) await docker.getContainer(n).stop({ t: 30 }).catch(ignore(304, 404))
     }
     const names = Array.from({ length: c.cron ? 1 : c.replicas }, (_, i) => `${PREFIX}-${s.id}-${id}-${i}`)
     try {
-      step(`Starting ${names.length} replica${names.length > 1 ? 's' : ''}`)
+      step(`Arrancando ${names.length} réplica${names.length > 1 ? 's' : ''}`)
       for (const n of names) {
         await make(spec(n, { NetworkingConfig: { EndpointsConfig: { [netName(e.id)]: { Aliases: [slug(s.name), `${slug(s.name)}.${PRIVATE_SUFFIX}`] } } } }))
         if (!c.cron) await docker.getContainer(n).start()
       }
       if (!c.cron) {
         const probePort = c.healthPath || c.domains.length || c.source.type === 'function' ? port : null
-        step(probePort ? `Healthcheck on port ${probePort}${c.healthPath}` : 'Waiting for the container to be stable')
+        step(probePort ? `Healthcheck en el puerto ${probePort}${c.healthPath}` : 'Esperando a que el contenedor esté estable')
         await Promise.all(names.map(n => healthy(n, probePort, c)))
         if (s.kind === 'database') await databaseReady(s, names[0], vars)
         if (s.kind === 'bucket') await createBucket(names[0], vars.BUCKET)
-      } else step(`Scheduled: ${c.cron} (UTC)`)
-      if (!db.service(s.id)) throw new Error('The service was deleted')
+      } else step(`Programado: ${c.cron} (UTC)`)
+      if (!db.service(s.id)) throw new Error('Se borró el servicio')
       // El tráfico pasa al nuevo antes de dar de baja al anterior; si el proxy falla, se vuelve atrás.
       db.patchDeployment(id, { status: 'ACTIVE', containers: names })
       await edge.reload()
@@ -204,14 +204,14 @@ async function execute(id: string) {
     // Margen para que terminen los pedidos que ya estaban en la versión anterior.
     if (old.length && !exclusive && c.domains.length) await sleep(2000)
     for (const o of old) await retire(o)
-    step('Deployment successful')
+    step('Deploy exitoso')
     await pruneImages(s.id)
   } catch (err: any) {
     for (const n of created) await removeContainer(n, 0).catch(() => {})
     const m = String(err?.message ?? err).slice(0, 1000)
     log(`\x1b[31m${m}\x1b[0m\n`)
     db.patchDeployment(id, { status: 'FAILED', error: m, finished: Date.now() })
-    notify(`Deploy failed: ${s.name}`, `${p.name} / ${e.name}\n${m}`)
+    notify(`Falló el deploy: ${s.name}`, `${p.name} / ${e.name}\n${m}`)
   } finally { file.end(); events.emit(`end:${id}`) }
 }
 
@@ -223,10 +223,10 @@ export async function healthy(name: string, port: number | null, c: Config) {
     restarts = st.RestartCount
     if (st.State.Status === 'exited' || st.State.Status === 'dead' || restarts >= 3) {
       if (st.State.ExitCode === 0 && c.restart !== 'always' && !port) return
-      throw new Error(`The container exited with code ${st.State.ExitCode}${st.State.OOMKilled ? ' (out of memory)' : ''}`)
+      throw new Error(`El contenedor terminó con código ${st.State.ExitCode}${st.State.OOMKilled ? ' (sin memoria)' : ''}`)
     }
     if (port ? await edge.probe(name, port, c.healthPath) : st.State.Running && Date.now() - Date.parse(st.State.StartedAt) > 3000) return
-    if (Date.now() - t0 > limit) throw new Error(port ? `The healthcheck did not pass in ${c.healthTimeout}s. Make sure the app listens on 0.0.0.0:${port}` : 'The container did not become stable')
+    if (Date.now() - t0 > limit) throw new Error(port ? `La app no respondió al healthcheck en ${c.healthTimeout}s. Fijate que escuche en 0.0.0.0:${port}` : 'El contenedor no llegó a estar estable')
     await sleep(700)
   }
 }
@@ -240,10 +240,10 @@ async function databaseReady(s: Service, name: string, v: Record<string, string>
   }
   if (!cmd[s.icon]) return
   for (let i = 0; i < 120; i++) { if ((await exec(name, cmd[s.icon], { timeout: 10_000 }).catch(() => ({ code: 1 }))).code === 0) return; await sleep(1000) }
-  throw new Error('The database did not accept connections in time')
+  throw new Error('La base de datos no aceptó conexiones a tiempo')
 }
 async function createBucket(name: string, bucket: string) {
-  if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) throw new Error('Invalid bucket name')
+  if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) throw new Error('Nombre de bucket inválido')
   let last = ''
   for (let i = 0; i < 60; i++) {
     const r = await exec(name, ['sh', '-c', 'echo "s3.bucket.list" | weed shell; echo "s3.bucket.create -name $B" | weed shell; echo s3.bucket.list | weed shell'], { env: [`B=${bucket}`], timeout: 30_000 }).catch(e => ({ out: Buffer.from(''), err: String(e) }))
@@ -251,7 +251,7 @@ async function createBucket(name: string, bucket: string) {
     if (new RegExp(`^\\s*${bucket}\\s`, 'm').test(String(r.out))) return
     await sleep(1000)
   }
-  throw new Error(`The bucket could not be created: ${last.slice(-300)}`)
+  throw new Error(`No se pudo crear el bucket: ${last.slice(-300)}`)
 }
 async function tailInto(name: string, log: (s: string) => void) {
   try { const l = await logs(name, { follow: false, tail: 60 }); for await (const c of l.stream) log(String(c)) } catch { /* ya no existe */ }
@@ -311,8 +311,8 @@ export async function checkRepos(only?: string) {
       if (!sha || !last || last.sha === sha || lastSeen.get(s.id) === sha) continue
       if (c.waitCi) { const ok = await ciPassed(c.source.repo, sha); if (ok === null) continue; if (!ok) { lastSeen.set(s.id, sha); continue } }
       lastSeen.set(s.id, sha)
-      if (!chains.has(s.id)) enqueue({ ...s, config: c }, { message: 'New commit', via: 'GitHub' })
-    } catch (e: any) { console.warn(`GitHub check for ${s.name}: ${e.message}`) }
+      if (!chains.has(s.id)) enqueue({ ...s, config: c }, { message: 'Commit nuevo', via: 'GitHub' })
+    } catch (e: any) { console.warn(`Consulta a GitHub de ${s.name}: ${e.message}`) }
   }
 }
 
@@ -342,8 +342,8 @@ async function sample() {
     if (!d!.config.cron && !chains.has(s.id) && !isBusy(s.id) && db.deployment(d!.id)?.status === d!.status) {
       const st = running ? 'ACTIVE' : code === 0 ? 'COMPLETED' : 'CRASHED'
       if (st !== d!.status) { db.patchDeployment(d!.id, { status: st }); changed = true
-        if (st === 'CRASHED') notify(`${s.name} is down`, `The container stopped with code ${code}.`)
-        else if (d!.status === 'CRASHED' && st === 'ACTIVE') notify(`${s.name} is back online`, 'The container is running again.') }
+        if (st === 'CRASHED') notify(`${s.name} está caído`, `El contenedor se detuvo con código ${code}.`)
+        else if (d!.status === 'CRASHED' && st === 'ACTIVE') notify(`${s.name} volvió a funcionar`, 'El contenedor está corriendo de nuevo.') }
     }
     const disk = s.config.volumes.length ? s.config.volumes.reduce((a, v) => a + (disks.get(volName(s.id, v.name)) ?? 0), 0) : null
     if (running && !first && db.service(s.id)) db.run('INSERT INTO metrics VALUES(?,?,?,?,?,?,?)', s.id, Date.now(), cpu, mem, rx, tx, disk)
@@ -370,7 +370,7 @@ export function every(ms: number, fn: () => Promise<void>) {
 export async function start() {
   // Un reinicio del panel no toca los contenedores, pero corta los deploys en curso.
   for (const r of db.all("SELECT id, service_id FROM deployments WHERE status IN ('QUEUED','BUILDING','DEPLOYING')")) {
-    db.patchDeployment(r.id, { status: 'FAILED', error: 'Interrupted by a panel restart', finished: Date.now() })
+    db.patchDeployment(r.id, { status: 'FAILED', error: 'Interrumpido por un reinicio del panel', finished: Date.now() })
     for (const c of await docker.listContainers({ all: true, filters: { label: [`${PREFIX}.deployment=${r.id}`] } })) await removeContainer(c.Id, 0)
     for (const n of db.liveDeployment(r.service_id)?.containers ?? []) await docker.getContainer(n).start().catch(() => {})
   }

@@ -43,7 +43,7 @@ export const reload = (): Promise<void> => {
     cfg.http.middlewares[mark] = cfg.http.middlewares.again
     await putFile(edgeName, '/', 'next.yml', JSON.stringify(cfg))
     const r = await exec(edgeName, ['sh', '-c', `mv /next.yml /dyn/routes.yml; for i in $(seq 100); do wget -qO /dev/null http://127.0.0.1:8080/api/http/middlewares/${mark}@file 2>/dev/null && exit 0; sleep 0.1; done; exit 1`])
-    if (r.code) throw new Error('The proxy did not accept the new routes')
+    if (r.code) throw new Error('El proxy no aceptó las rutas nuevas')
     applied = mark
   })
   chain = p.catch(() => {})

@@ -18,7 +18,7 @@ const {EDGE,KEY}=process.env,sleep=ms=>new Promise(r=>setTimeout(r,ms))
 const wake=async(q,gone)=>{const host=(q.headers.host||'').toLowerCase().replace(/:\\d+$/,'');if(!/^[a-z0-9.-]{1,253}$/.test(host))return false
 const t0=Date.now(),f='/tmp/wake-'+host;for(let i=0;i<1200&&!gone();i++){if(i%20===0)console.log('wake '+host);await sleep(100);try{if(fs.statSync(f).mtimeMs>=t0)return fs.readFileSync(f,'utf8').trim()==='ok'}catch{}}return false}
 http.createServer(async(q,r)=>{let gone=false;r.on('close',()=>{gone=true});const ok=!q.headers['x-anden-wake']&&await wake(q,()=>gone);if(gone)return
-const no=()=>{if(r.headersSent)return r.destroy();r.writeHead(503,{'retry-after':'5','content-type':'text/plain'});r.end('This service could not be started. Try again in a moment.')};if(!ok)return no()
+const no=()=>{if(r.headersSent)return r.destroy();r.writeHead(503,{'retry-after':'5','content-type':'text/plain; charset=utf-8'});r.end('No se pudo iniciar este servicio. Probá de nuevo en un momento.')};if(!ok)return no()
 const p=http.request({host:EDGE,port:80,method:q.method,path:q.url,headers:{...q.headers,'x-anden-wake':KEY}},x=>{r.writeHead(x.statusCode,x.headers);x.pipe(r)});p.on('error',no);r.on('close',()=>p.destroy());q.pipe(p)
 }).on('upgrade',async(q,s)=>{s.on('error',()=>{});await wake(q,()=>s.destroyed);s.end('HTTP/1.1 503 Service Unavailable\\r\\nRetry-After: 1\\r\\nConnection: close\\r\\nContent-Length: 0\\r\\n\\r\\n')}).listen(8080)`
 
@@ -63,7 +63,7 @@ async function start(sid: string): Promise<boolean> {
     touch(sid, d.id); db.patchDeployment(d.id, { status: 'ACTIVE' }); await edge.reload(); return true
   } catch (e: any) {
     db.patchDeployment(d.id, { status: 'CRASHED' }); await edge.reload().catch(() => {})
-    notify(`${s.name} did not wake up`, e.message); return false
+    notify(`${s.name} no se despertó`, e.message); return false
   }
 }
 
@@ -77,7 +77,7 @@ export function requestCounts(metrics: string): Map<string, number> {
   return m
 }
 async function traffic() {
-  const r = await exec(edgeName, ['sh', '-c', 'wget -qO- http://127.0.0.1:8080/metrics && cat /proc/net/tcp && if [ -e /proc/net/tcp6 ]; then cat /proc/net/tcp6; fi']); if (r.code) throw new Error('The proxy did not report its traffic')
+  const r = await exec(edgeName, ['sh', '-c', 'wget -qO- http://127.0.0.1:8080/metrics && cat /proc/net/tcp && if [ -e /proc/net/tcp6 ]; then cat /proc/net/tcp6; fi']); if (r.code) throw new Error('El proxy no informó su tráfico')
   const t = String(r.out); return { counts: requestCounts(t), open: new Set([...t.matchAll(/^\s*\d+: \S+ (\S+) 01 /gm)].map(x => x[1].split(':')[0].slice(-8) + ':' + x[1].split(':')[1])) }
 }
 async function connected(d: Deployment, envId: string, open: Set<string>) {

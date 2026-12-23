@@ -1,7 +1,7 @@
 name: Uptime Kuma
-description: Uptime monitoring with alerts and status pages
+description: Monitoreo de disponibilidad con alertas y páginas de estado
 icon: uptimekuma
-category: Monitoring
+category: Monitoreo
 services:
   - name: Uptime Kuma
     icon: uptimekuma

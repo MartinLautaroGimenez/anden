@@ -16,8 +16,8 @@ function sh(cmd: string, args: string[], o: { cwd?: string; env?: Record<string,
     let out = '', err = ''
     p.stdout.on('data', d => { if (out.length < 5e6) out += d; o.log?.(String(d)) })
     p.stderr.on('data', d => { err = (err + d).slice(-4000); o.log?.(String(d)) })
-    p.on('error', e => no((e as any).code === 'ENOENT' ? new Error(`${cmd} is not installed on this server`) : e))
-    p.on('close', c => c === 0 ? ok(out) : no(new Error(o.log ? `${cmd} exited with code ${c}` : err.trim().split('\n').slice(-3).join('\n') || `${cmd} exited with code ${c}`)))
+    p.on('error', e => no((e as any).code === 'ENOENT' ? new Error(`${cmd} no está instalado en este servidor`) : e))
+    p.on('close', c => c === 0 ? ok(out) : no(new Error(o.log ? `${cmd} terminó con código ${c}` : err.trim().split('\n').slice(-3).join('\n') || `${cmd} terminó con código ${c}`)))
   })
 }
 
@@ -39,7 +39,7 @@ export interface Checkout { dir: string; sha: string | null; message: string | n
 export async function clone(repo: string, branch: string, prev: string | null, log: Log): Promise<Checkout> {
   const env = await gitEnv(repo), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-src-'))
   try {
-    log(`Cloning ${repo}${branch ? ` (${branch})` : ''}\n`)
+    log(`Clonando ${repo}${branch ? ` (${branch})` : ''}\n`)
     await sh('git', ['clone', '--quiet', '--depth', '50', '--single-branch', ...(branch ? ['--branch', branch] : []), '--', repo, dir], { env, timeout: 300_000 })
     const git = (...a: string[]) => sh('git', ['-C', dir, ...a], { env })
     if (fs.existsSync(path.join(dir, '.gitmodules'))) await git('submodule', 'update', '--init', '--recursive', '--depth', '1')
@@ -52,7 +52,7 @@ export async function clone(repo: string, branch: string, prev: string | null, l
 export const uploadFile = (sid: string) => path.join(DATA, 'uploads', `${sid}.tgz`)
 export async function unpack(sid: string): Promise<Checkout> {
   const file = uploadFile(sid)
-  if (!fs.existsSync(file)) throw new Error('Nothing uploaded yet. Run the command shown in Settings from your project folder.')
+  if (!fs.existsSync(file)) throw new Error('Todavía no se subió nada. Ejecutá el comando que aparece en Ajustes desde la carpeta de tu proyecto.')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-src-'))
   try { await sh('tar', ['-xzf', file, '-C', dir, '--no-same-owner']) } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e }
   return { dir, sha: null, message: null, author: null, changed: null }
@@ -82,7 +82,7 @@ export function detect(dir: string, c: Config): { name: string; dockerfile: stri
 
   if (has('package.json')) {
     let pkg: any
-    try { pkg = JSON.parse(read('package.json')) } catch { throw new Error('package.json is not valid JSON') }
+    try { pkg = JSON.parse(read('package.json')) } catch { throw new Error('package.json no es un JSON válido') }
     const bun = has('bun.lock') || has('bun.lockb'), pnpm = has('pnpm-lock.yaml'), yarn = has('yarn.lock'), scripts = pkg.scripts ?? {}
     const node = /(\d{2})/.exec(String(pkg.engines?.node ?? '') || read('.nvmrc') || read('.node-version'))?.[1] ?? '24'
     const pm = bun ? 'bun' : pnpm ? 'pnpm' : yarn ? 'yarn' : 'npm'
@@ -93,16 +93,16 @@ export function detect(dir: string, c: Config): { name: string; dockerfile: stri
     const head = `FROM ${bun ? 'oven/bun:1' : `node:${node}-bookworm-slim`} AS app\nWORKDIR /app\nARG ANDEN_ENV_HASH\nCOPY . .\n${withEnv(`NODE_ENV=development; ${install}`)}\n${build ? withEnv(build) + '\n' : ''}`
     if (isStatic || (!start && !c.start && !procfile && build)) {
       const out = c.outputDir || (deps['react-scripts'] ? 'build' : deps.next ? 'out' : 'dist')
-      return { name: `${bun ? 'bun' : 'node'} · static`, dockerfile: `${head}FROM caddy:2-alpine\n${STATIC_CADDY}\nCOPY --from=app ${JSON.stringify(['/app/' + out, '/srv'])}\n` }
+      return { name: `${bun ? 'bun' : 'node'} · estático`, dockerfile: `${head}FROM caddy:2-alpine\n${STATIC_CADDY}\nCOPY --from=app ${JSON.stringify(['/app/' + out, '/srv'])}\n` }
     }
-    if (!start && !c.start && !procfile) throw new Error('No start command found. Add a "start" script to package.json or set a Custom Start Command.')
+    if (!start && !c.start && !procfile) throw new Error('No se encontró cómo arrancar la app. Agregá un script "start" en package.json o definí un comando de arranque propio.')
     return { name: bun ? 'bun' : `node@${node}`, dockerfile: `${head}ENV NODE_ENV=production\n${cmd(start ?? 'true')}\n` }
   }
   if (!isStatic && (has('requirements.txt') || has('pyproject.toml'))) {
     const req = (read('requirements.txt') + read('pyproject.toml')).toLowerCase()
     const file = ['main.py', 'app.py', 'server.py', 'bot.py'].find(has), mod = file?.replace('.py', '')
     const start = has('manage.py') ? 'python manage.py runserver 0.0.0.0:${PORT:-3000}' : mod && req.includes('fastapi') ? `python -m uvicorn ${mod}:app --host 0.0.0.0 --port \${PORT:-3000}` : mod && req.includes('gunicorn') ? `gunicorn ${mod}:app -b 0.0.0.0:\${PORT:-3000}` : file && `python ${file}`
-    if (!start && !c.start && !procfile) throw new Error('No start command found. Add a Procfile or set a Custom Start Command.')
+    if (!start && !c.start && !procfile) throw new Error('No se encontró cómo arrancar la app. Agregá un Procfile o definí un comando de arranque propio.')
     const ver = /^(\d+\.\d+)/.exec(read('.python-version').trim())?.[1] ?? '3.13'
     return { name: `python@${ver}`, dockerfile: `FROM python:${ver}-slim\nWORKDIR /app\nENV PYTHONUNBUFFERED=1\nARG ANDEN_ENV_HASH\nCOPY . .\n${withEnv(`pip install --no-cache-dir ${has('requirements.txt') ? '-r requirements.txt' : '.'}`)}\n${c.build ? withEnv(line(c.build)) + '\n' : ''}${cmd(start || 'true')}\n` }
   }
@@ -120,9 +120,9 @@ const RESERVED = /^(PATH|HOME|USER|SHELL|PWD|TMPDIR|LD_.*|DOCKER_.*|BUILDX_.*|BU
 
 export async function build(co: Checkout, c: Config, vars: Record<string, string>, image: string, log: Log): Promise<void> {
   const root = fs.realpathSync(co.dir), wanted = path.join(root, c.rootDir)
-  if (!fs.existsSync(wanted)) throw new Error(`Root directory "${c.rootDir}" does not exist in the repository`)
+  if (!fs.existsSync(wanted)) throw new Error(`La carpeta raíz "${c.rootDir}" no existe en el repositorio`)
   const ctx = fs.realpathSync(wanted)
-  if (ctx !== root && !ctx.startsWith(root + path.sep)) throw new Error('The root directory points outside the repository')
+  if (ctx !== root && !ctx.startsWith(root + path.sep)) throw new Error('La carpeta raíz apunta fuera del repositorio')
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-build-'))
   try {
     const args = ['buildx', 'build', '--load', '--progress', 'plain', '-t', image], env: Record<string, string> = {}
@@ -130,25 +130,25 @@ export async function build(co: Checkout, c: Config, vars: Record<string, string
     const useDocker = c.builder === 'dockerfile' || (c.builder === 'auto' && fs.existsSync(own))
     const auto = useDocker || c.builder === 'railpack' ? null : detect(ctx, c)
     if (useDocker) {
-      if (!fs.existsSync(own)) throw new Error(co.dockerfile ? `${co.dockerfile} was not found in the repository` : 'No Dockerfile found in the root directory')
-      log(`Using ${co.dockerfile || 'Dockerfile'}\n`)
+      if (!fs.existsSync(own)) throw new Error(co.dockerfile ? `${co.dockerfile} no está en el repositorio` : 'No hay un Dockerfile en la carpeta raíz')
+      log(`Usando ${co.dockerfile || 'Dockerfile'}\n`)
       // Sólo se pasan las variables que el Dockerfile declara con ARG.
       const declared = new Set([...fs.readFileSync(own, 'utf8').matchAll(/^\s*ARG\s+(\w+)/gim)].map(m => m[1]))
       for (const [k, v] of Object.entries(vars)) if (declared.has(k) && !RESERVED.test(k)) { env[k] = v; args.push('--build-arg', k) }
       args.push('-f', own)
     } else if (auto) {
-      log(`Detected ${auto.name}\n`)
+      log(`Detectado: ${auto.name}\n`)
       const envFile = path.join(tmp, 'env'), df = path.join(tmp, 'Dockerfile')
       const body = Object.entries(vars).filter(([k]) => !RESERVED.test(k)).map(([k, v]) => `${k}='${v.replaceAll("'", `'\\''`)}'`).join('\n') + '\n'
       fs.writeFileSync(envFile, body, { mode: 0o600 }); fs.writeFileSync(df, auto.dockerfile)
       args.push('--secret', `id=env,src=${envFile}`, '--build-arg', `ANDEN_ENV_HASH=${crypto.createHash('sha256').update(body).digest('hex')}`, '-f', df)
     } else {
-      log('Using Railpack\n')
+      log('Usando Railpack\n')
       const plan = path.join(tmp, 'plan.json'), names = Object.keys(vars).filter(k => !RESERVED.test(k))
       for (const k of names) env[k] = vars[k]
       // Códigos de salida según la guía de Railpack: 75 = falla transitoria, conviene reintentar.
       const prepare = () => sh('railpack', ['prepare', ctx, '--plan-out', plan, ...names.flatMap(k => ['--env', k]), ...(c.build ? ['--build-cmd', c.build] : []), ...(c.start ? ['--start-cmd', c.start] : [])], { env, log })
-      await prepare().catch(e => /code 75$/.test(e.message) ? prepare() : Promise.reject(e))
+      await prepare().catch(e => /código 75$/.test(e.message) ? prepare() : Promise.reject(e))
       const hash = crypto.createHash('sha256').update(JSON.stringify(names.map(k => [k, vars[k]]))).digest('hex')
       args.push('--build-arg', `BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend:v${RAILPACK_VERSION}`, '--build-arg', `secrets-hash=${hash}`, ...names.flatMap(k => ['--secret', `id=${k},env=${k}`]), '-f', plan)
     }

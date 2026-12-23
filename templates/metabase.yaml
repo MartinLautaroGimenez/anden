@@ -1,7 +1,7 @@
 name: Metabase
-description: Dashboards and business intelligence with PostgreSQL
+description: Tableros y análisis de datos con PostgreSQL
 icon: metabase
-category: Analytics
+category: Análisis
 services:
   - use: postgres
   - name: Metabase

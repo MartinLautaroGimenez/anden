@@ -49,7 +49,7 @@ test('asistente', { concurrency: 4 }, async t => {
       await api('/cloudflare', 'PUT', { token: 'token_cloudflare_de_prueba' })
       await api(`/services/${s}`, 'PATCH', { config: { domains: ['app.ejemplo.com', 'ajeno.ejemplo.com', 'otra.com'] } }); assert.equal((await done(s, (await api(`/envs/${p.env}/deploy`, 'POST')).deployed[0])).status, 'ACTIVE')
       await api('/cloudflare/sync', 'POST'); const c = await api('/cloudflare'), of = (d: string) => c.domains.find((x: any) => x.domain === d)
-      assert.ok(of('app.ejemplo.com').ok); assert.match(of('ajeno.ejemplo.com').text, /did not change/); assert.match(of('otra.com').text, /not in the Cloudflare/)
+      assert.ok(of('app.ejemplo.com').ok); assert.match(of('ajeno.ejemplo.com').text, /no lo modificó/); assert.match(of('otra.com').text, /no está en la cuenta de Cloudflare/)
       const mine = recs.find(r => r.name === 'app.ejemplo.com'); assert.deepEqual([mine.type, mine.content, mine.proxied], ['CNAME', T, true]); assert.equal(recs.find(r => r.id === 'r1').content, '1.2.3.4')
       assert.deepEqual(conf.ingress.at(-1), { service: 'http_status:404' }); assert.ok(conf.ingress.some((x: any) => x.hostname === 'casa.ejemplo.com' && x.originRequest.noTLSVerify)); assert.ok(conf['warp-routing'].enabled); assert.equal(conf.ingress[0].hostname, 'ajeno.ejemplo.com')
       assert.equal((await hit('app.ejemplo.com')).status, 200)
@@ -80,13 +80,13 @@ test('asistente', { concurrency: 4 }, async t => {
       const w = new WebSocket(`ws://127.0.0.1:${PANEL}/ws/agent`, { headers: { cookie: getCookie(), origin: `http://127.0.0.1:${PANEL}` } } as any); await new Promise((ok, no) => { w.onopen = ok; w.onerror = no })
       const say = (t: string, allow: boolean) => new Promise<any[]>(ok => { const log: any[] = []; w.onmessage = async e => { const m = JSON.parse(String(e.data)); log.push(m); if (m.t === 'ask') { assert.equal(await live(), 'NEW', 'desplegó sin permiso'); w.send(JSON.stringify({ answer: m.id, ok: allow })) } if (m.t === 'end') ok(log) }; w.send(JSON.stringify({ text: t, env: p.env, service: s })) })
       script = [() => sse([text('Miro.'), use('t1', 'deploy', { env_id: p.env })], 'tool_use'), () => sse([text('No lo hice.')], 'end_turn')]
-      let log = await say('desplegá', false); assert.equal(log.find(m => m.t === 'ask').text, 'Deploy function-bun in charla / production'); assert.equal(log.at(-1).error, null); assert.equal(await live(), 'NEW')
+      let log = await say('desplegá', false); assert.equal(log.find(m => m.t === 'ask').text, 'Desplegar function-bun en charla / production'); assert.equal(log.at(-1).error, null); assert.equal(await live(), 'NEW')
       assert.match(seen[0].messages[0].content, new RegExp(`"function-bun" \\(${s}\\)`)); const r1 = seen[1].messages.at(-1).content[0]; assert.deepEqual([r1.tool_use_id, r1.is_error, r1.content], ['t1', true, 'The user declined this action']); assert.ok(seen[0].tools.every((x: any) => x.eager_input_streaming))
       script = [() => sse([use('t2', 'deploy', { env_id: 5 }), use('t3', 'deploy', { env_id: p.env })], 'tool_use'), b => sse([use('t4', 'wait_for_deploy', { deployment_ids: JSON.parse(b.messages.at(-1).content[1].content).deployments.map((d: any) => d.id) })], 'tool_use'), () => sse([text('Listo.')], 'end_turn')]
       log = await say('ahora sí', true); assert.equal(log.at(-1).error, null); assert.equal(await live(), 'ACTIVE'); assert.match(seen[3].messages.at(-1).content[0].content, /INVALID_JSON/); assert.match(seen[4].messages.at(-1).content[0].content, /ACTIVE/)
       // El historial sólo crece y un rechazo no deja rastros.
       assert.deepEqual(seen[4].messages.slice(0, seen[0].messages.length), seen[0].messages); const n = seen[4].messages.length
-      script = [() => sse([], 'refusal')]; log = await say('algo raro', true); assert.match(log.at(-1).error, /could not help/)
+      script = [() => sse([], 'refusal')]; log = await say('algo raro', true); assert.match(log.at(-1).error, /no pudo ayudar/)
       script = [() => sse([text('ok')], 'end_turn')]; await say('seguimos', true); assert.equal(seen.at(-1).messages.length, n + 2); w.close()
       const x = new WebSocket(`ws://127.0.0.1:${PANEL}/ws/agent`, { headers: { origin: `http://127.0.0.1:${PANEL}` } } as any); await new Promise((ok, no) => { x.onerror = ok; x.onopen = () => no(new Error('entró sin sesión')) })
     }),

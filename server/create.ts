@@ -37,12 +37,12 @@ export const takenDomains = (except?: string) => new Set(db.allServices().filter
 export function freeTcpPort(): number {
   const used = new Set(db.allServices().flatMap(s => [s.config.tcp?.hostPort, s.deployed?.tcp?.hostPort]))
   for (let i = 0; i < 2000; i++) { const p = crypto.randomInt(TCP_PORTS[0], TCP_PORTS[1] + 1); if (!used.has(p)) return p }
-  return bad('No TCP ports left')
+  return bad('No quedan puertos TCP libres')
 }
 export function checkName(envId: string, name: unknown, except?: string): string {
-  if (typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,39}$/u.test(name.trim())) bad('Use letters, numbers, spaces, hyphens or underscores (up to 40 characters)')
+  if (typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,39}$/u.test(name.trim())) bad('Usá letras, números, espacios, guiones o guiones bajos (hasta 40 caracteres)')
   const n = (name as string).trim()
-  if (db.services(envId).some(s => s.id !== except && slug(s.name) === slug(n))) bad(`There is already a service called ${n}`)
+  if (db.services(envId).some(s => s.id !== except && slug(s.name) === slug(n))) bad(`Ya hay un servicio llamado ${n}`)
   return n
 }
 function freeName(envId: string, base: string): string {
@@ -69,7 +69,7 @@ export function copyEnv(src: Env, name: string, o: { pr?: Env['pr']; map?: (s: S
 const JWT = (role: string, key: string) => { const b = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url'), t = Math.floor(Date.now() / 1000), h = `${b({ alg: 'HS256', typ: 'JWT' })}.${b({ role, iss: 'supabase', iat: t, exp: t + 10 * 365 * 86400 })}`; return `${h}.${crypto.createHmac('sha256', key).update(h).digest('base64url')}` }
 
 export function createFrom(envId: string, b: any): string[] {
-  const e = db.env(envId) ?? bad('Environment not found')
+  const e = db.env(envId) ?? bad('El entorno no existe')
   const add = (name: string, kind: Kind, icon: string, config: Config) => {
     const n = freeName(envId, name)
     return db.insertService({ env_id: envId, name: n, kind, icon, ...place(envId), config })
@@ -101,8 +101,8 @@ export function createFrom(envId: string, b: any): string[] {
     }
     case 'empty': return []
     case 'template': {
-      const all = templates(), t = all.find(x => x.id === b.id) ?? bad('Template not found')
-      const list = t.services.flatMap(s => s.use ? all.find(x => x.id === s.use)?.services ?? bad(`Template ${s.use} not found`) : [s])
+      const all = templates(), t = all.find(x => x.id === b.id) ?? bad('El template no existe')
+      const list = t.services.flatMap(s => s.use ? all.find(x => x.id === s.use)?.services ?? bad(`El template ${s.use} no existe`) : [s])
       return db.tx(() => {
         const names = new Map<string, string>(), out: string[] = [], jwtKey = secret(48), grp = list.length > 3 ? t.name : null
         for (const s of list) {
@@ -120,6 +120,6 @@ export function createFrom(envId: string, b: any): string[] {
         return out
       })
     }
-    default: return bad('Unknown service type')
+    default: return bad('Tipo de servicio desconocido')
   }
 }

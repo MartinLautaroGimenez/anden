@@ -54,13 +54,13 @@ test('integraciones', { concurrency: 4 }, async t => {
       const p = await api('/projects', 'POST', { create: { type: 'repo', repo: `file://${r2}`, branch: 'main' } }), [s] = p.created; await api(`/services/${s}/domain`, 'POST', {})
       const go = async () => done(s, (await api(`/services/${s}/deploy`, 'POST')).deployed[0]), view = async () => (await api(`/envs/${p.env}`)).services[0]
       const a = await go(); assert.equal(a.status, 'ACTIVE', a.error); let v = await view(); const host = v.config.domains[0]
-      assert.equal((await hit(host)).body, 'uno'); assert.equal(a.replicas, 2); assert.equal(v.config.start, ''); assert.equal(v.repoFile.set['Start Command'], 'node s.js uno'); assert.equal((await api(`/envs/${p.env}`)).changes.length, 0)
+      assert.equal((await hit(host)).body, 'uno'); assert.equal(a.replicas, 2); assert.equal(v.config.start, ''); assert.equal(v.repoFile.set['Comando de arranque'], 'node s.js uno'); assert.equal((await api(`/envs/${p.env}`)).changes.length, 0)
       // Un cambio de variables reutiliza la imagen y no puede perder lo que decía el archivo.
       await api(`/services/${s}`, 'PATCH', { config: { vars: { X: '1' } } }); const x = await go(); assert.equal(x.status, 'ACTIVE', x.error); assert.equal(x.replicas, 2); assert.equal((await hit(host)).body, 'uno'); assert.equal((await api(`/envs/${p.env}`)).changes.length, 0)
       fs.writeFileSync(path.join(r2, 'Otro.docker'), 'FROM node:24-bookworm-slim\nCOPY s.js /s.js\nCMD ["node","/s.js","dos"]\n'); put({ build: { dockerfilePath: 'Otro.docker' } })
       const b = await go(); assert.equal(b.status, 'ACTIVE', b.error); assert.equal((await hit(host)).body, 'dos'); assert.equal(b.replicas, 1)
       put({ deploy: { cronSchedule: 'mal' } }); const c = await go(); assert.equal(c.status, 'FAILED'); assert.match(c.error, /railway\.json: Cron/); assert.equal((await hit(host)).body, 'dos')
-      const { deployed } = await api(`/deployments/${a.id}/rollback`, 'POST'); assert.equal((await done(s, deployed[0])).status, 'ACTIVE'); assert.equal((await hit(host)).body, 'uno'); v = await view(); assert.equal(v.config.start, ''); assert.equal(v.repoFile.set['Start Command'], 'node s.js uno')
+      const { deployed } = await api(`/deployments/${a.id}/rollback`, 'POST'); assert.equal((await done(s, deployed[0])).status, 'ACTIVE'); assert.equal((await hit(host)).body, 'uno'); v = await view(); assert.equal(v.config.start, ''); assert.equal(v.repoFile.set['Comando de arranque'], 'node s.js uno')
     }),
     t.test('importar desde Railway con datos', async () => {
       // Origen: un Postgres de verdad publicado por TCP, como el proxy público de Railway.
@@ -79,7 +79,7 @@ test('integraciones', { concurrency: 4 }, async t => {
       const token = 'token-de-railway-1234', [pr] = await api('/railway/projects', 'POST', { token }); assert.equal(pr.name, 'loro')
       const { id } = await api('/railway/import', 'POST', { token, project: 'p1', env: 'e1', data: true }); let j: any
       for (let i = 0; i < 240; i++) { j = await api(`/railway/jobs/${id}`); if (j.done) break; await sleep(250) }
-      assert.equal(j.error, null); assert.ok(j.log.includes('Postgres Main: data copied'), JSON.stringify(j))
+      assert.equal(j.error, null); assert.ok(j.log.includes('Postgres Main: datos copiados'), JSON.stringify(j))
       const v = await api(`/envs/${j.env}`), a = v.services.find((s: any) => s.name === 'loro-api'), d = v.services.find((s: any) => s.name === 'Postgres Main'); assert.deepEqual(v.env.shared, { REGION: 'ar' })
       assert.deepEqual(a.config.vars, { DB: '${{Postgres Main.DATABASE_URL}}', R: '${{shared.REGION}}', SELF: 'https://${{ANDEN_PUBLIC_DOMAIN}}', API: 'http://loro-api.anden.internal:3000', ROTA: '${{Nada.X}}' })
       assert.deepEqual([a.config.source, a.config.port, a.config.preDeploy, a.config.start, a.config.healthPath, a.config.volumes, a.status], [{ type: 'repo', repo: 'https://github.com/test/loro', branch: 'dev' }, 8080, 'npm run migrate', 'npm start', '/ok', [{ name: 'archivos', mount: '/data' }], 'NEW'])
@@ -94,7 +94,7 @@ test('integraciones', { concurrency: 4 }, async t => {
       await act({ action: 'insert', values: { a: '1', b: 'x', t: feo } }); await act({ action: 'insert', values: { a: '1', b: 'y' } })
       let r = await rows(); assert.deepEqual(r.keys, ['a', 'b']); assert.deepEqual(r.rows, [['1', 'x', feo], ['1', 'y', null]])
       await act({ action: 'update', key: { a: '1', b: 'y' }, values: { t: '' } }); await act({ action: 'update', key: { a: '1', b: 'x' }, values: { t: null } }); assert.deepEqual((await rows()).rows, [['1', 'x', null], ['1', 'y', '']])
-      await assert.rejects(act({ action: 'update', key: { a: '9', b: 'x' }, values: { t: 'z' } }), /no longer exists/); await assert.rejects(act({ action: 'update', key: { a: '1' }, values: { t: 'z' } }), /key/i); await assert.rejects(act({ action: 'delete', key: { a: '1' } }, 'libre'), /primary key/)
+      await assert.rejects(act({ action: 'update', key: { a: '9', b: 'x' }, values: { t: 'z' } }), /ya no existe/); await assert.rejects(act({ action: 'update', key: { a: '1' }, values: { t: 'z' } }), /clave/i); await assert.rejects(act({ action: 'delete', key: { a: '1' } }, 'libre'), /clave primaria/)
       await act({ action: 'delete', key: { a: '1', b: 'x' } }); assert.deepEqual((await rows()).rows, [['1', 'y', '']])
     })),
   ])

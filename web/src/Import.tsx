@@ -12,18 +12,18 @@ export function Import({ refresh }: { refresh: () => Promise<void> }) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true)
     await act(async () => {
-      if (!list) { const l = await api<Item[]>('/railway/projects', 'POST', { token }); if (!l.length) throw new Error('This token cannot see any project'); setList(l); setPick(`${l[0].id}/${l[0].envs[0]?.id}`); return }
+      if (!list) { const l = await api<Item[]>('/railway/projects', 'POST', { token }); if (!l.length) throw new Error('Este token no puede ver ningún proyecto'); setList(l); setPick(`${l[0].id}/${l[0].envs[0]?.id}`); return }
       const [project, env] = pick.split('/'), r = await api('/railway/import', 'POST', { token, project, env, data }); setJob({ id: r.id, log: [], warnings: [], done: false, error: null, project: null, env: null })
     }); setBusy(false)
   }
-  return <main className="frame"><div className="page"><h1><Icon name="railway" size={26} mono /> Import from Railway</h1>
-    {job ? <section className="block"><h2>{!job.done ? 'Importing' : job.error ? 'The import failed' : 'Import finished'}</h2>
+  return <main className="frame"><div className="page"><h1><Icon name="railway" size={26} mono /> Importar desde Railway</h1>
+    {job ? <section className="block"><h2>{!job.done ? 'Importando' : job.error ? 'La importación falló' : 'Importación terminada'}</h2>
       <ul className="steps">{job.log.map((l, i) => <li key={i}>{!job.done && i === job.log.length - 1 ? <LoaderCircle size={16} className="spin" /> : <CircleCheck size={16} className="c-green" />}{l}</li>)}</ul>{job.error && <p className="danger-text">{job.error}</p>}
-      {!!job.warnings.length && <><h3>To review</h3><ul className="steps">{job.warnings.map((w, i) => <li key={i}><CircleAlert size={16} className="c-yellow" />{w}</li>)}</ul></>}
-      {job.done && <><p className="dim">Your services are ready but not running yet, so they do not run twice while Railway is still on. Review them and press Deploy.</p><div className="btns">{job.project && <Btn kind="primary" onClick={() => go(`/project/${job.project}/${job.env}`)}>Open project</Btn>}<Btn onClick={() => setJob(null)}>Import another</Btn></div></>}</section>
-      : <section className="block"><form onSubmit={submit}><p className="dim">Copies services, variables and settings from one environment. Railway is only read, never changed. Create a token at <a href="https://railway.com/account/tokens" target="_blank" rel="noreferrer">railway.com/account/tokens</a>; it is not stored here, and you can delete it afterwards.</p>
-        <label className="lbl">Railway token<input className="input mono" type="password" required autoFocus autoComplete="off" value={token} disabled={!!list} onChange={e => setToken(e.target.value)} /></label>
-        {list && <><label className="lbl">Project and environment<select className="input" value={pick} onChange={e => setPick(e.target.value)}>{list.flatMap(p => p.envs.map(e => <option key={e.id} value={`${p.id}/${e.id}`}>{p.name} / {e.name}{p.workspace && ` (${p.workspace})`}</option>))}</select></label><label className="check"><input type="checkbox" checked={data} onChange={e => setData(e.target.checked)} />Copy Postgres data (the database needs public networking on Railway)</label></>}
-        <div className="btns">{list && <Btn onClick={() => { setList(null); setToken('') }}>Use another token</Btn>}<Btn kind="primary" type="submit" disabled={busy}>{busy ? 'Connecting…' : list ? 'Import' : 'Continue'}</Btn></div></form></section>}
+      {!!job.warnings.length && <><h3>Para revisar</h3><ul className="steps">{job.warnings.map((w, i) => <li key={i}><CircleAlert size={16} className="c-yellow" />{w}</li>)}</ul></>}
+      {job.done && <><p className="dim">Tus servicios están listos pero todavía no corren, para que nada funcione dos veces mientras Railway sigue encendido. Revisalos y tocá Desplegar.</p><div className="btns">{job.project && <Btn kind="primary" onClick={() => go(`/project/${job.project}/${job.env}`)}>Abrir proyecto</Btn>}<Btn onClick={() => setJob(null)}>Importar otro</Btn></div></>}</section>
+      : <section className="block"><form onSubmit={submit}><p className="dim">Copia servicios, variables y ajustes de un entorno. Railway sólo se lee, nunca se modifica. Creá un token en <a href="https://railway.com/account/tokens" target="_blank" rel="noreferrer">railway.com/account/tokens</a>; no se guarda acá y después lo podés borrar.</p>
+        <label className="lbl">Token de Railway<input className="input mono" type="password" required autoFocus autoComplete="off" value={token} disabled={!!list} onChange={e => setToken(e.target.value)} /></label>
+        {list && <><label className="lbl">Proyecto y entorno<select className="input" value={pick} onChange={e => setPick(e.target.value)}>{list.flatMap(p => p.envs.map(e => <option key={e.id} value={`${p.id}/${e.id}`}>{p.name} / {e.name}{p.workspace && ` (${p.workspace})`}</option>))}</select></label><label className="check"><input type="checkbox" checked={data} onChange={e => setData(e.target.checked)} />Copiar los datos de Postgres (la base necesita la red pública activada en Railway)</label></>}
+        <div className="btns">{list && <Btn onClick={() => { setList(null); setToken('') }}>Usar otro token</Btn>}<Btn kind="primary" type="submit" disabled={busy}>{busy ? 'Conectando…' : list ? 'Importar' : 'Continuar'}</Btn></div></form></section>}
   </div></main>
 }

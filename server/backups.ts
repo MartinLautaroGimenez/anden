@@ -13,7 +13,7 @@ import { bad, slug } from './model.ts'
 import type { Service } from './types.ts'
 
 db.run(`CREATE TABLE IF NOT EXISTS backups(id TEXT PRIMARY KEY, service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE, format TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL, error TEXT, size INTEGER, remote TEXT, created INTEGER NOT NULL, finished INTEGER)`)
-db.run("UPDATE backups SET status='FAILED', error='Interrupted by a panel restart' WHERE status='RUNNING'")
+db.run("UPDATE backups SET status='FAILED', error='Interrumpido por un reinicio del panel' WHERE status='RUNNING'")
 export interface BackupRow { id: string; service_id: string; format: string; reason: string; status: string; error: string | null; size: number | null; remote: string | null; created: number; finished: number | null }
 export interface Settings { enabled: boolean; hour: number; keep: number; s3: s3.S3 | null }
 export const settings = (): Settings => ({ enabled: true, hour: 6, keep: 7, s3: null, ...JSON.parse(db.setting('backups') ?? '{}') })
@@ -32,7 +32,7 @@ async function run(args: string[], io: { out?: Writable; in?: Readable }) {
   const code = new Promise<number>((ok, no) => { p.on('close', c => ok(c ?? 1)); p.on('error', no) })
   const pipes = [io.out && pipeline(p.stdout!, io.out), io.in && pipeline(io.in, p.stdin!).catch(e => { if (e.code !== 'EPIPE') throw e })]
   const [c] = await Promise.all([code, ...pipes])
-  if (c) throw new Error(err.trim().split('\n').slice(-3).join(' ') || `Command failed with code ${c}`)
+  if (c) throw new Error(err.trim().split('\n').slice(-3).join(' ') || `El comando falló con código ${c}`)
 }
 const sh = (c: string, cmd: string, input = false) => ['exec', ...(input ? ['-i'] : []), c, 'sh', '-c', cmd]
 const DUMP: Record<string, string> = {
@@ -48,14 +48,14 @@ const LOAD: Record<string, string> = {
 const mounts = (s: Service, ro: boolean) => (s.deployed ?? s.config).volumes.flatMap(v => ['--mount', `type=volume,src=${volName(s.id, v.name)},dst=/v/${v.name}${ro ? ',readonly' : ''}`])
 /** Contenedor auxiliar sin red; usa la imagen del proxy, que siempre está. */
 const helper = async (args: string[], cmd: string) => ['run', '--rm', '-i', '--network', 'none', '--label', `${PREFIX}.helper=1`, ...args, '--entrypoint', 'sh', (await docker.getContainer(edgeName).inspect()).Config.Image, '-c', cmd]
-const container = (s: Service) => { const d = db.liveDeployment(s.id); return d?.status === 'ACTIVE' && d.containers[0] ? d.containers[0] : bad('The service must be running') }
+const container = (s: Service) => { const d = db.liveDeployment(s.id); return d?.status === 'ACTIVE' && d.containers[0] ? d.containers[0] : bad('El servicio tiene que estar corriendo') }
 
 const busy = new Set<string>()
 export const anyBusy = () => busy.size > 0
 export const isBusy = (sid: string) => busy.has(sid)
 export function create(s: Service, reason: string, done?: () => void): string {
-  if (busy.has(s.id)) bad('There is already a backup or restore in progress')
-  if (!(s.deployed ?? s.config).volumes.length) bad('This service has no volume to back up')
+  if (busy.has(s.id)) bad('Ya hay un backup o una restauración en curso')
+  if (!(s.deployed ?? s.config).volumes.length) bad('Este servicio no tiene un volumen para copiar')
   const format = s.kind === 'database' && DUMP[s.icon] ? s.icon : 'volume', c = format === 'volume' ? '' : container(s), id = db.newId()
   busy.add(s.id)
   db.run("INSERT INTO backups(id,service_id,format,reason,status,created) VALUES(?,?,?,?,'RUNNING',?)", id, s.id, format, reason, Date.now())
@@ -72,13 +72,13 @@ export function create(s: Service, reason: string, done?: () => void): string {
       fs.renameSync(tmp, file(id))
       const size = fs.statSync(file(id)).size, b = one(id)!, cfg = settings()
       let error: string | null = null, remote: string | null = null
-      if (cfg.s3) try { remote = `anden/${s.id}/${fileName(s, b)}`; await s3.upload(cfg.s3, remote, file(id)) } catch (e: any) { remote = null; error = `Saved on this server, but the remote copy failed: ${e.message}`; notify(`Backup of ${s.name}: remote copy failed`, e.message) }
+      if (cfg.s3) try { remote = `anden/${s.id}/${fileName(s, b)}`; await s3.upload(cfg.s3, remote, file(id)) } catch (e: any) { remote = null; error = `Se guardó en este servidor, pero falló la copia externa: ${e.message}`; notify(`Backup de ${s.name}: falló la copia externa`, e.message) }
       db.run("UPDATE backups SET status='DONE', size=?, remote=?, error=?, finished=? WHERE id=?", size, remote, error, Date.now(), id)
       await prune(s.id)
     } catch (e: any) {
       fs.rmSync(`${file(id)}.part`, { force: true })
       db.run("UPDATE backups SET status='FAILED', error=?, finished=? WHERE id=?", String(e.message).slice(0, 500), Date.now(), id)
-      notify(`Backup of ${s.name} failed`, e.message)
+      notify(`Backup de ${s.name}: falló`, e.message)
     } finally { busy.delete(s.id); done?.() }
   })()
   return id
@@ -96,15 +96,15 @@ async function prune(sid: string) {
 }
 export const forget = (sid: string) => list(sid).forEach(b => fs.rmSync(file(b.id), { force: true }))
 export async function local(b: BackupRow): Promise<string> {
-  if (!fs.existsSync(file(b.id))) { const cfg = settings(); if (!b.remote || !cfg.s3) bad('The backup file is missing'); await s3.download(cfg.s3!, b.remote!, `${file(b.id)}.part`); fs.renameSync(`${file(b.id)}.part`, file(b.id)) }
+  if (!fs.existsSync(file(b.id))) { const cfg = settings(); if (!b.remote || !cfg.s3) bad('Falta el archivo del backup'); await s3.download(cfg.s3!, b.remote!, `${file(b.id)}.part`); fs.renameSync(`${file(b.id)}.part`, file(b.id)) }
   return file(b.id)
 }
 /** Antes de pisar los datos guarda una copia del estado actual. */
 export async function restore(s: Service, b: BackupRow) {
-  if (b.status !== 'DONE') bad('This backup is not complete')
-  const src = await local(b), safety = await createAndWait(s, 'Before restore')
-  if (safety.status !== 'DONE') bad(`Nothing was restored: the safety backup failed (${safety.error})`)
-  if (busy.has(s.id)) bad('There is already a backup or restore in progress')
+  if (b.status !== 'DONE') bad('Este backup no está completo')
+  const src = await local(b), safety = await createAndWait(s, 'Antes de restaurar')
+  if (safety.status !== 'DONE') bad(`No se restauró nada: falló el backup de seguridad (${safety.error})`)
+  if (busy.has(s.id)) bad('Ya hay un backup o una restauración en curso')
   busy.add(s.id)
   try {
     if (b.format !== 'volume') return await run(sh(container(s), LOAD[b.format], true), { in: fs.createReadStream(src) })
@@ -131,7 +131,7 @@ export async function panelBackup(): Promise<Buffer> {
     const chunks: Buffer[] = [], p = spawn('tar', ['-czf', '-', '-C', tmp, 'anden.db', 'secret.key'], { stdio: ['ignore', 'pipe', 'inherit'] })
     const end = new Promise<number | null>((ok, no) => { p.on('close', ok); p.on('error', no) })
     for await (const c of p.stdout) chunks.push(c as Buffer)
-    if (await end) throw new Error('The panel backup failed')
+    if (await end) throw new Error('Falló la copia del panel')
     return seal(Buffer.concat(chunks), recoveryCode())
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 }
@@ -139,6 +139,6 @@ export async function daily(now = new Date()) {
   const cfg = settings(), day = now.toISOString().slice(0, 10)
   if (!cfg.enabled || now.getUTCHours() < cfg.hour || db.setting('last_backup_day') === day) return
   db.setSetting('last_backup_day', day)
-  for (const s of db.allServices()) if (s.deployed?.volumes.length && s.kind !== 'sandbox' && db.liveDeployment(s.id)) await createAndWait(s, 'Automatic').catch(e => notify(`Backup of ${s.name} failed`, e.message))
-  if (cfg.s3) try { const f = path.join(dir, 'panel.enc'); fs.writeFileSync(f, await panelBackup(), { mode: 0o600 }); await s3.upload(cfg.s3, `anden/panel/${now.getUTCDay()}.tar.gz.enc`, f); fs.rmSync(f) } catch (e: any) { notify('Panel backup failed', e.message) }
+  for (const s of db.allServices()) if (s.deployed?.volumes.length && s.kind !== 'sandbox' && db.liveDeployment(s.id)) await createAndWait(s, 'Automático').catch(e => notify(`Backup de ${s.name}: falló`, e.message))
+  if (cfg.s3) try { const f = path.join(dir, 'panel.enc'); fs.writeFileSync(f, await panelBackup(), { mode: 0o600 }); await s3.upload(cfg.s3, `anden/panel/${now.getUTCDay()}.tar.gz.enc`, f); fs.rmSync(f) } catch (e: any) { notify('Falló la copia del panel', e.message) }
 }

@@ -16,8 +16,8 @@ test('resuelve referencias entre servicios, compartidas y anidadas', () => {
 })
 test('detecta ciclos y referencias rotas', () => {
   const a = svc('1', 'a', { X: '${{b.X}}' }), b = svc('2', 'b', { X: '${{a.X}}' })
-  assert.throws(() => new Resolver([a, b], env, 'p').vars(a), /Circular/)
-  assert.throws(() => new Resolver([a], env, 'p').vars(a), /does not exist/)
+  assert.throws(() => new Resolver([a, b], env, 'p').vars(a), /circular/)
+  assert.throws(() => new Resolver([a], env, 'p').vars(a), /no existe/)
 })
 test('orden de deploy', () => {
   const g: any = { app: ['db', 'cache'], db: [], cache: ['db'] }

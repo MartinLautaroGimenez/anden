@@ -37,28 +37,28 @@ async function run() {
   const c = saved(); if (!c) { state = { domains: [], error: null, at: 0 }; return }
   const list = wanted(), t = tunnel(), me = mark(), target = t ? `${t.id}.cfargotunnel.com` : c.target, type = t ? 'CNAME' : /^[\d.]+$/.test(target) ? 'A' : target.includes(':') ? 'AAAA' : 'CNAME', out: DomainState[] = []
   try {
-    if (!target) throw new Error('Set the public address of this server')
+    if (!target) throw new Error('Indicá la dirección pública de este servidor')
     if (t) await ingress(c.token, t, list)
     for (const z of await pages<{ id: string; name: string }>(c.token, '/zones', 50)) {
       const mine = list.filter(d => d === z.name || d.endsWith(`.${z.name}`)), recs = await pages<Rec>(c.token, `/zones/${z.id}/dns_records`, 1000)
       for (const d of mine) try {
         const at = recs.filter(r => r.name === d && ['A', 'AAAA', 'CNAME'].includes(r.type)), own = at.find(r => r.comment === me), body = { type, name: d, content: target, proxied: TLS !== 'auto', ttl: 1, comment: me }
-        if (at.some(r => r !== own && r.content === target)) out.push({ domain: d, ok: true, text: 'Already pointed here' })
-        else if (at.some(r => r !== own)) out.push({ domain: d, ok: false, text: `Points to ${at.find(r => r !== own)!.content}. Andén did not change it because it did not create it.` })
-        else if (own) { if (own.content !== target || own.type !== type || own.proxied !== body.proxied) await cf(c.token, `/zones/${z.id}/dns_records/${own.id}`, 'PUT', body); out.push({ domain: d, ok: true, text: 'Created by Andén' }) }
-        else if (recs.some(r => r.name === wild(d) && r.content === target)) out.push({ domain: d, ok: true, text: `Covered by ${wild(d)}` })
-        else { await cf(c.token, `/zones/${z.id}/dns_records`, 'POST', body); out.push({ domain: d, ok: true, text: 'Created by Andén' }) }
+        if (at.some(r => r !== own && r.content === target)) out.push({ domain: d, ok: true, text: 'Ya apuntaba acá' })
+        else if (at.some(r => r !== own)) out.push({ domain: d, ok: false, text: `Apunta a ${at.find(r => r !== own)!.content}. Andén no lo modificó porque no lo creó.` })
+        else if (own) { if (own.content !== target || own.type !== type || own.proxied !== body.proxied) await cf(c.token, `/zones/${z.id}/dns_records/${own.id}`, 'PUT', body); out.push({ domain: d, ok: true, text: 'Creado por Andén' }) }
+        else if (recs.some(r => r.name === wild(d) && r.content === target)) out.push({ domain: d, ok: true, text: `Cubierto por ${wild(d)}` })
+        else { await cf(c.token, `/zones/${z.id}/dns_records`, 'POST', body); out.push({ domain: d, ok: true, text: 'Creado por Andén' }) }
       } catch (e: any) { out.push({ domain: d, ok: false, text: e.message }) }
       for (const r of recs) if (r.comment === me && !list.includes(r.name)) await cf(c.token, `/zones/${z.id}/dns_records/${r.id}`, 'DELETE')
     }
-    for (const d of list) if (!out.some(o => o.domain === d)) out.push({ domain: d, ok: false, text: 'This domain is not in the Cloudflare account' })
+    for (const d of list) if (!out.some(o => o.domain === d)) out.push({ domain: d, ok: false, text: 'Este dominio no está en la cuenta de Cloudflare' })
     state = { domains: out, error: null, at: Date.now() }
   } catch (e: any) { state = { domains: out, error: e.message, at: Date.now() }; throw e }
 }
 /** La configuración del túnel se reemplaza entera, así que se conserva todo lo que no agregó Andén. */
 async function ingress(token: string, t: { account: string; id: string }, list: string[]) {
   const path = `/accounts/${t.account}/cfd_tunnel/${t.id}/configurations`, cur = await cf<{ config: { ingress?: Rule[] } | null; source?: string }>(token, path)
-  if (cur.source === 'local') throw new Error('This tunnel is configured from a file on the server, so its routes cannot be changed from here')
+  if (cur.source === 'local') throw new Error('Este túnel se configura desde un archivo del servidor, así que sus rutas no se pueden cambiar desde acá')
   const { rules, hosts } = planIngress(cur.config?.ingress ?? [], list, JSON.parse(db.setting('cloudflare_hosts') ?? '[]'), `http://${edgeName}:80`)
   if (JSON.stringify(rules) !== JSON.stringify(cur.config?.ingress ?? [])) await cf(token, path, 'PUT', { config: { ...cur.config, ingress: rules } })
   db.setSetting('cloudflare_hosts', JSON.stringify(hosts))
@@ -80,8 +80,8 @@ export function routes(app: FastifyInstance) {
   app.put('/api/cloudflare', async r => {
     const b = r.body as any, token = String(b.token ?? '').trim(), target = String(b.target ?? '').trim().toLowerCase()
     if (!token) { db.setSetting('cloudflare', null); await sync(); return { ok: true } }
-    if (!/^[\w-]{20,200}$/.test(token)) bad('That does not look like a Cloudflare API token')
-    if (!tunnel() && !/^\d{1,3}(\.\d{1,3}){3}$|^[a-f0-9:]*:[a-f0-9:]+$/.test(target) && !isHostname(target)) bad('Enter the public IP address or hostname of this server')
+    if (!/^[\w-]{20,200}$/.test(token)) bad('Eso no parece un token de la API de Cloudflare')
+    if (!tunnel() && !/^\d{1,3}(\.\d{1,3}){3}$|^[a-f0-9:]*:[a-f0-9:]+$/.test(target) && !isHostname(target)) bad('Escribí la dirección IP pública o el nombre de host de este servidor')
     const old = db.setting('cloudflare'); db.setSetting('cloudflare', JSON.stringify({ token, target }))
     last = JSON.stringify(wanted())
     await sync().catch(e => { db.setSetting('cloudflare', old); state = { domains: [], error: null, at: 0 }; bad(e.message) }); return { ok: true }

@@ -24,7 +24,7 @@ export const Avatar = ({ name, size = 28 }: { name: string; size?: number }) => 
 
 export const Btn = ({ kind = 'ghost', children, ...p }: { kind?: 'primary' | 'ghost' | 'danger' | 'accent' | 'icon' } & React.ButtonHTMLAttributes<HTMLButtonElement>) => <button type="button" {...p} className={`btn ${kind} ${p.className ?? ''}`}>{children}</button>
 export const Toggle = ({ on, label, onChange }: { on: boolean; label: string; onChange: (v: boolean) => void }) => <button type="button" role="switch" aria-checked={on} className="toggle" onClick={() => onChange(!on)}><i />{label}</button>
-export const CopyBtn = ({ text }: { text: string }) => { const [ok, set] = useState(false); return <Btn kind="icon" aria-label="Copy" title="Copy" onClick={async () => { await copy(text); set(true); setTimeout(() => set(false), 1200) }}>{ok ? <Check size={15} /> : <Copy size={15} />}</Btn> }
+export const CopyBtn = ({ text }: { text: string }) => { const [ok, set] = useState(false); return <Btn kind="icon" aria-label="Copiar" title="Copiar" onClick={async () => { await copy(text); set(true); setTimeout(() => set(false), 1200) }}>{ok ? <Check size={15} /> : <Copy size={15} />}</Btn> }
 
 /** Guarda al salir del campo o con Enter; Escape descarta. */
 export function Field({ value, onSave, multi, number, ...p }: { value: string; onSave: (v: string) => void; multi?: boolean; number?: boolean; placeholder?: string; 'aria-label': string; disabled?: boolean; min?: number; max?: number; list?: string }) {
@@ -44,9 +44,9 @@ export const Item = ({ danger, ...p }: { danger?: boolean } & React.ButtonHTMLAt
 export function Modal({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} className={wide ? 'modal wide' : 'modal'} aria-label={title} onCancel={e => { e.preventDefault(); onClose() }} onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><div className="modal-in"><header><h2>{title}</h2><Btn kind="icon" aria-label="Close" onClick={onClose}><X size={18} /></Btn></header>{children}</div></dialog>
+  return <dialog ref={ref} className={wide ? 'modal wide' : 'modal'} aria-label={title} onCancel={e => { e.preventDefault(); onClose() }} onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><div className="modal-in"><header><h2>{title}</h2><Btn kind="icon" aria-label="Cerrar" onClick={onClose}><X size={18} /></Btn></header>{children}</div></dialog>
 }
-export function Confirm({ title, text, word, action, busyText = 'Deleting…', onClose, onOk }: { busyText?: string; title: string; text: string; word: string; action: string; onClose: () => void; onOk: () => Promise<unknown> }) {
+export function Confirm({ title, text, word, action, busyText = 'Borrando…', onClose, onOk }: { busyText?: string; title: string; text: string; word: string; action: string; onClose: () => void; onOk: () => Promise<unknown> }) {
   const [v, set] = useState(''), [busy, setBusy] = useState(false)
-  return <Modal title={title} onClose={onClose}><form onSubmit={async e => { e.preventDefault(); if (v !== word || busy) return; setBusy(true); await onOk(); setBusy(false) }}><p className="dim">{text}</p><label className="lbl">Type <b>{word}</b> to confirm<input className="input" autoFocus value={v} onChange={e => set(e.target.value)} /></label><footer><Btn onClick={onClose}>Cancel</Btn><Btn kind="danger" type="submit" disabled={v !== word || busy}>{busy ? busyText : action}</Btn></footer></form></Modal>
+  return <Modal title={title} onClose={onClose}><form onSubmit={async e => { e.preventDefault(); if (v !== word || busy) return; setBusy(true); await onOk(); setBusy(false) }}><p className="dim">{text}</p><label className="lbl">Escribí <b>{word}</b> para confirmar<input className="input" autoFocus value={v} onChange={e => set(e.target.value)} /></label><footer><Btn onClick={onClose}>Cancelar</Btn><Btn kind="danger" type="submit" disabled={v !== word || busy}>{busy ? busyText : action}</Btn></footer></form></Modal>
 }

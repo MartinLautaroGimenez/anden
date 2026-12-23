@@ -33,7 +33,7 @@ async function create(p: Project, base: Env, repo: string, number: number, branc
   } })
   engine.deployEnv(id)
   const urls = db.services(id).filter(s => s.config.source.type === 'repo' && s.config.domains[0]).map(s => `- **${s.name}**: ${PUBLIC_SCHEME}://${s.config.domains[0]}${PUBLIC_PORT}`)
-  if (urls.length) await gh(`/repos/${repo}/issues/${number}/comments`, { method: 'POST', body: JSON.stringify({ body: `Preview environment \`${name}\`\n\n${urls.join('\n')}\n\nIt is updated on every push and deleted when this pull request is closed.` }) }).catch(e => console.warn('preview comment', e.message))
+  if (urls.length) await gh(`/repos/${repo}/issues/${number}/comments`, { method: 'POST', body: JSON.stringify({ body: `Entorno de preview \`${name}\`\n\n${urls.join('\n')}\n\nSe actualiza con cada push y se borra cuando se cierra este pull request.` }) }).catch(e => console.warn('preview comment', e.message))
 }
 /** Si se borra a mano, no se vuelve a crear mientras el PR siga abierto. */
 export function dismiss(e: Env) { const p = db.project(e.project_id); if (p && e.pr) db.savePreviews(p.id, { ...p.previews, skip: [...p.previews.skip, `${e.pr.repo}#${e.pr.number}`].slice(-200) }) }

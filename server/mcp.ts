@@ -21,7 +21,7 @@ export function routes(app: FastifyInstance) {
   app.get('/api/tokens', async () => db.all('SELECT id, name, write, created, used FROM api_tokens ORDER BY created'))
   app.post('/api/tokens', async r => {
     const { name, write } = r.body as any, token = `anden_${crypto.randomBytes(24).toString('hex')}`
-    if (typeof name !== 'string' || !name.trim() || name.length > 60) bad('Invalid name')
+    if (typeof name !== 'string' || !name.trim() || name.length > 60) bad('Nombre inválido')
     db.run('INSERT INTO api_tokens(id,name,hash,write,created) VALUES(?,?,?,?,?)', db.newId(), name.trim(), sha(token), write ? 1 : 0, Date.now()); return { token }
   })
   app.delete('/api/tokens/:id', async r => { db.run('DELETE FROM api_tokens WHERE id=?', (r.params as any).id); return { ok: true } })

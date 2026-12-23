@@ -37,7 +37,7 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
       assert.equal(JSON.parse((await hit(domain)).body).v, '2')
       // Un deploy roto no baja la versión que anda
       await api(`/services/${web}`, 'PATCH', { config: { start: 'exit 3' } })
-      const bad = await done(web, (await api(`/envs/${p.env}/deploy`, 'POST')).deployed[0]); assert.equal(bad.status, 'FAILED'); assert.match(bad.error, /code 3/)
+      const bad = await done(web, (await api(`/envs/${p.env}/deploy`, 'POST')).deployed[0]); assert.equal(bad.status, 'FAILED'); assert.match(bad.error, /código 3/)
       assert.equal((await hit(domain)).status, 200)
       const back = await done(web, (await api(`/deployments/${list[1].id}/rollback`, 'POST', {})).deployed[0])
       assert.equal(back.status, 'ACTIVE'); assert.equal(JSON.parse((await hit(domain)).body).v, '1')
@@ -107,15 +107,15 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
       const p = await api('/projects', 'POST', { create: { type: 'bucket' } }), [bk] = p.created
       await api(`/services/${bk}/tcp`, 'POST', { port: 8333 }); assert.equal((await done(bk, (await api(`/envs/${p.env}/deploy`, 'POST')).deployed[0])).status, 'ACTIVE')
       const c = (await api(`/envs/${p.env}`)).services[0].config, remote = { endpoint: `http://127.0.0.1:${c.tcp.hostPort}`, region: 'us-east-1', bucket: c.vars.BUCKET, key: c.vars.AWS_ACCESS_KEY_ID, secret: c.vars.AWS_SECRET_ACCESS_KEY }
-      await assert.rejects(api('/system/backups', 'PUT', { s3: { ...remote, secret: 'mala' } }), /Storage/)
+      await assert.rejects(api('/system/backups', 'PUT', { s3: { ...remote, secret: 'mala' } }), /Almacenamiento/)
       await api('/system/backups', 'PUT', { s3: remote }); assert.ok(!JSON.stringify(await api('/system')).includes(remote.secret), 'se filtró la clave')
       const { created: [pg], deployed: [d] } = await api(`/envs/${p.env}/services`, 'POST', { create: { type: 'template', id: 'postgres' }, deploy: true }); assert.equal((await done(pg, d)).status, 'ACTIVE')
       const q = (query: string) => api(`/services/${pg}/sql`, 'POST', { query })
       await q("create table a(id int primary key); create table b(a int references a); insert into a values (1); insert into b values (1)")
       const b = await backup(pg); assert.ok(b.remote)
       fs.rmSync(path.join(dir, 'data/backups', `${b.id}.bak`)) // se recupera desde la copia remota
-      await q('drop table b; update a set id=99'); await assert.rejects(restore(b, 'otro'), /confirm/); await restore(b, 'Postgres')
-      assert.deepEqual((await q('select a.id from a join b on b.a=a.id')).rows, [['1']]); assert.ok((await api(`/services/${pg}/backups`)).some((x: any) => x.reason === 'Before restore'))
+      await q('drop table b; update a set id=99'); await assert.rejects(restore(b, 'otro'), /confirmar/); await restore(b, 'Postgres')
+      assert.deepEqual((await q('select a.id from a join b on b.a=a.id')).rows, [['1']]); assert.ok((await api(`/services/${pg}/backups`)).some((x: any) => x.reason === 'Antes de restaurar'))
       const { created: [w] } = await api(`/envs/${p.env}/services`, 'POST', { create: { type: 'image', image: 'nginx:alpine' } }); await api(`/services/${w}`, 'PATCH', { config: { volumes: [{ name: 'datos', mount: '/datos' }] } })
       assert.equal((await done(w, (await api(`/services/${w}/deploy`, 'POST')).deployed[0])).status, 'ACTIVE')
       inside(w, 'mkdir /datos/x; echo hola > /datos/x/.oculto; chown 101 /datos/x/.oculto'); const v = await backup(w); inside(w, 'rm -r /datos/x; echo nuevo > /datos/nuevo'); await restore(v, 'nginx')
@@ -129,8 +129,8 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
       await api('/system/alerts', 'PUT', { telegramToken: '123456:abcdefghijklmnopqrstuvwxyz', telegramChat: '42' }); assert.deepEqual((await api('/system/alerts/test', 'POST', {})).sent, ['Telegram'])
       const p = await api('/projects', 'POST', { create: { type: 'image', image: 'nginx:alpine' } }), [s] = p.created
       await api(`/services/${s}`, 'PATCH', { name: 'fragil', config: { start: 'sleep 9; exit 7', restart: 'no' } }); await done(s, (await api(`/envs/${p.env}/deploy`, 'POST')).deployed[0])
-      for (let i = 0; i < 120 && !alerts.some(a => /fragil is down/.test(a)); i++) await sleep(250)
-      assert.ok(alerts.some(a => /fragil is down[\s\S]*code 7/.test(a)), alerts.join('|')); assert.equal(alerts.filter(a => /is down/.test(a)).length, 1, 'alertas de más')
+      for (let i = 0; i < 120 && !alerts.some(a => /fragil está caído/.test(a)); i++) await sleep(250)
+      assert.ok(alerts.some(a => /fragil está caído[\s\S]*código 7/.test(a)), alerts.join('|')); assert.equal(alerts.filter(a => /está caído/.test(a)).length, 1, 'alertas de más')
       const { code } = await import('../server/totp.ts'), now = () => Math.floor(Date.now() / 30_000), login = (x: object) => fetch(`http://127.0.0.1:${PANEL}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'admin', password: 'una-clave-larga', ...x }) })
       const { secret } = await api('/2fa/start', 'POST', { password: 'una-clave-larga' }), n = now(), { codes } = await api('/2fa/enable', 'POST', { code: code(secret, n) })
       assert.equal((await (await login({})).json() as any).needCode, true); assert.equal((await login({ code: code(secret, n) })).status, 401, 'aceptó un código repetido'); assert.equal((await login({ code: code(secret, n + 1) })).status, 200)

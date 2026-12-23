@@ -1,5 +1,5 @@
 name: Mosquitto
-description: MQTT broker for IoT devices, with username and password
+description: Broker MQTT para dispositivos IoT, con usuario y contraseña
 icon: mosquitto
 category: IoT
 services:

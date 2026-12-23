@@ -5,8 +5,8 @@ import { exec } from './docker.ts'
 import { bad } from './model.ts'
 import type { Service } from './types.ts'
 
-const svc = (r: FastifyRequest) => db.service((r.params as any).id) ?? bad('Service not found')
-export const running = (s: Service) => { const d = db.liveDeployment(s.id); return d?.status === 'ACTIVE' && d.containers[0] ? d : bad(d?.status === 'SLEEPING' ? 'The service is asleep. Wake it up first.' : 'The service is not running') }
+const svc = (r: FastifyRequest) => db.service((r.params as any).id) ?? bad('El servicio no existe')
+export const running = (s: Service) => { const d = db.liveDeployment(s.id); return d?.status === 'ACTIVE' && d.containers[0] ? d : bad(d?.status === 'SLEEPING' ? 'El servicio está dormido. Primero despertalo.' : 'El servicio no está corriendo') }
 type Cell = string | null
 const NULL = '\u0001null'
 function csv(t: string): Cell[][] {
@@ -32,15 +32,15 @@ export async function sql(s: Service, q: string, write = false): Promise<{ colum
     r = await exec(c, ['sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --batch --default-character-set=utf8mb4 -h 127.0.0.1 -u root "$MYSQL_DATABASE" -e "$Q"'], { env: [`Q=${write ? '' : 'SET SESSION TRANSACTION READ ONLY; '}${q}`], max: 5e6 })
     const un = (x: string) => x === 'NULL' ? null : x.replace(/\\([ntr0\\])/g, (_, k) => ({ n: '\n', t: '\t', r: '\r', 0: '\0', '\\': '\\' } as any)[k])
     rows = String(r.out).split('\n').slice(0, -1).map((l, i) => l.split('\t').map(x => i ? un(x) : x))
-  } else return bad('Data browsing is available for PostgreSQL and MySQL')
-  if (r.code) bad(r.err.trim() || 'The query failed')
+  } else return bad('Sólo se pueden explorar datos de PostgreSQL y MySQL')
+  if (r.code) bad(r.err.trim() || 'La consulta falló')
   return { columns: (rows[0] ?? []) as string[], rows: rows.slice(1, 501) }
 }
-const quote = (s: Service, n: unknown) => { if (typeof n !== 'string' || !n || n.includes('\0') || n.length > 128) return bad('Invalid name'); return s.icon === 'mysql' ? `\`${n.replaceAll('`', '``')}\`` : `"${n.replaceAll('"', '""')}"` }
+const quote = (s: Service, n: unknown) => { if (typeof n !== 'string' || !n || n.includes('\0') || n.length > 128) return bad('Nombre inválido'); return s.icon === 'mysql' ? `\`${n.replaceAll('`', '``')}\`` : `"${n.replaceAll('"', '""')}"` }
 /** Con standard_conforming_strings alcanza con duplicar comillas; MySQL además interpreta la barra invertida. */
 export const literal = (icon: string, v: unknown): string => {
   if (v === null) return 'NULL'
-  if (typeof v !== 'string' || v.length > 100_000 || v.includes('\0')) return bad('Invalid value')
+  if (typeof v !== 'string' || v.length > 100_000 || v.includes('\0')) return bad('Valor inválido')
   return `'${(icon === 'mysql' ? v.replaceAll('\\', '\\\\') : v).replaceAll("'", "''")}'`
 }
 async function keys(s: Service, schema: string, table: string): Promise<string[]> {
@@ -66,13 +66,13 @@ export function routes(app: FastifyInstance) {
       return { ok: true }
     }
     const k = await keys(s, schema, table)
-    if (!k.length) bad('This table has no primary key, so its rows cannot be edited here. Use a SQL query.')
-    const where = k.map(c => `${quote(s, c)}=${literal(s.icon, key?.[c] ?? bad('Missing key'))}`).join(' AND ')
-    if (!(await sql(s, `SELECT 1 FROM ${t} WHERE ${where}`)).rows.length) bad('That row no longer exists. Refresh the table.')
+    if (!k.length) bad('Esta tabla no tiene clave primaria, así que sus filas no se pueden editar acá. Usá una consulta SQL.')
+    const where = k.map(c => `${quote(s, c)}=${literal(s.icon, key?.[c] ?? bad('Falta la clave'))}`).join(' AND ')
+    if (!(await sql(s, `SELECT 1 FROM ${t} WHERE ${where}`)).rows.length) bad('Esa fila ya no existe. Actualizá la tabla.')
     if (action === 'update' && set.length) await sql(s, `UPDATE ${t} SET ${set.map(([c, v]) => `${quote(s, c)}=${literal(s.icon, v)}`).join(',')} WHERE ${where}`, true)
     else if (action === 'delete') await sql(s, `DELETE FROM ${t} WHERE ${where}`, true)
-    else bad('Invalid action')
+    else bad('Acción inválida')
     return { ok: true }
   })
-  app.post('/api/services/:id/sql', async r => { const { query } = r.body as any; if (typeof query !== 'string' || !query.trim() || query.length > 50_000) bad('Write a query'); return sql(svc(r), query, true) })
+  app.post('/api/services/:id/sql', async r => { const { query } = r.body as any; if (typeof query !== 'string' || !query.trim() || query.length > 50_000) bad('Escribí una consulta'); return sql(svc(r), query, true) })
 }

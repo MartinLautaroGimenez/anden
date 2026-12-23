@@ -1,5 +1,5 @@
 name: Home Assistant
-description: Home automation. Devices that need discovery on the local network must be added by IP
+description: Automatización del hogar. Los dispositivos que se descubren por la red local hay que agregarlos por IP
 icon: homeassistant
 category: IoT
 services:

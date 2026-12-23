@@ -1,7 +1,7 @@
 name: PostgreSQL
-description: PostgreSQL 17 database with a persistent volume
+description: Base de datos PostgreSQL 17 con volumen persistente
 icon: postgres
-category: Databases
+category: Bases de datos
 services:
   - name: Postgres
     kind: database

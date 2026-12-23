@@ -1,7 +1,7 @@
 name: Grafana
-description: Dashboards for metrics and logs
+description: Tableros para métricas y logs
 icon: grafana
-category: Monitoring
+category: Monitoreo
 services:
   - name: Grafana
     icon: grafana

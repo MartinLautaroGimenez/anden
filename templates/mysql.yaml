@@ -1,7 +1,7 @@
 name: MySQL
-description: MySQL 9 database with a persistent volume
+description: Base de datos MySQL 9 con volumen persistente
 icon: mysql
-category: Databases
+category: Bases de datos
 services:
   - name: MySQL
     kind: database

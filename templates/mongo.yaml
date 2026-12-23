@@ -1,7 +1,7 @@
 name: MongoDB
-description: MongoDB 8 document database
+description: Base de datos de documentos MongoDB 8
 icon: mongo
-category: Databases
+category: Bases de datos
 services:
   - name: MongoDB
     kind: database

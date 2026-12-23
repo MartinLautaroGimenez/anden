@@ -1,6 +1,6 @@
 # Basado en el docker-compose oficial de Supabase (Apache-2.0). Sin Edge Functions, pooler ni transformación de imágenes.
 name: Supabase
-description: Postgres, auth, instant APIs, realtime and storage with a dashboard. Uses about 2.5 GB of memory
+description: Postgres, autenticación, APIs al instante, tiempo real y archivos, con panel. Usa unos 2,5 GB de memoria
 icon: supabase
 category: Backend
 services:

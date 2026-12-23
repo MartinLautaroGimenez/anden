@@ -1,7 +1,7 @@
 name: Node-RED
-description: Flow-based programming for IoT and automation
+description: Programación por flujos para IoT y automatización
 icon: nodered
-category: Automation
+category: Automatización
 services:
   - name: Node-RED
     icon: nodered

@@ -1,5 +1,5 @@
 name: Ghost
-description: Publishing platform with MySQL
+description: Plataforma de publicación con MySQL
 icon: ghost
 category: CMS
 services:

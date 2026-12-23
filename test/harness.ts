@@ -38,8 +38,8 @@ before(async () => {
   srv.stdout!.on('data', d => out += d); srv.stderr!.on('data', d => { out += d; if (process.env.VERBOSE) process.stderr.write(d) })
   for (let i = 0; i < 100 && !out.includes('inicial'); i++) await sleep(200)
   const code = /inicial: (\w+)/.exec(out)?.[1]; assert.ok(code, out)
-  await assert.rejects(api('/projects'), /Sign in/)
-  await assert.rejects(api('/setup', 'POST', { name: 'admin', password: 'una-clave-larga', code: 'nope' }), /setup code/)
+  await assert.rejects(api('/projects'), /Iniciá sesión/)
+  await assert.rejects(api('/setup', 'POST', { name: 'admin', password: 'una-clave-larga', code: 'nope' }), /Código de configuración/)
   await api('/setup', 'POST', { name: 'admin', password: 'una-clave-larga', code })
 })
 after(async () => {

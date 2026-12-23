@@ -1,7 +1,7 @@
 name: Redis
-description: Redis 8 with a password and append-only persistence
+description: Redis 8 con contraseña y persistencia append-only
 icon: redis
-category: Databases
+category: Bases de datos
 services:
   - name: Redis
     kind: database

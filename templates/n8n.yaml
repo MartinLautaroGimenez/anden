@@ -1,7 +1,7 @@
 name: n8n
-description: Workflow automation with its own PostgreSQL
+description: Automatización de flujos de trabajo con su propio PostgreSQL
 icon: n8n
-category: Automation
+category: Automatización
 services:
   - use: postgres
   - name: n8n

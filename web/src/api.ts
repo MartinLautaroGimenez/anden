@@ -51,7 +51,7 @@ export function usePoll<T>(path: string | null, ms = 0): { data: T | null; error
 export interface ServerInfo { cpus: number; memMb: number; baseDomain: string; scheme: string; port: string; tcpHost: string; github: string | null; githubApp: string | null; webhookSecret: string; webhookUrl: string }
 export interface Ctx { env: EnvView; reload: () => Promise<void>; server: ServerInfo }
 export const ws = (p: string) => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws${p}`)
-export const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); for (const [n, u] of [[86400, 'day'], [3600, 'hour'], [60, 'minute']] as const) if (s >= n) { const x = Math.floor(s / n); return `${x} ${u}${x > 1 ? 's' : ''} ago` } return 'just now' }
+export const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); for (const [n, u] of [[86400, 'día'], [3600, 'hora'], [60, 'minuto']] as const) if (s >= n) { const x = Math.floor(s / n); return `hace ${x} ${u}${x > 1 ? 's' : ''}` } return 'recién' }
 export const bytes = (n: number, d = 1) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++ } return `${n >= 100 || !i ? Math.round(n) : +n.toFixed(d)} ${u[i]}` }
-export const copy = (t: string) => act(() => navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(new Error('Copying needs HTTPS')), 'Copied')
+export const copy = (t: string) => act(() => navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(new Error('Para copiar hace falta HTTPS')), 'Copiado')
 export type { ServiceView, EnvView, TemplateView, MetricPoint, Deployment, Config } from '../../server/types.ts'

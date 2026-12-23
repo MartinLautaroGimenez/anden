@@ -33,10 +33,10 @@ say() { printf '{"status":"%s","sha":"%s","at":%s000}' "$1" "$SHA" "$(date +%s)"
 SHA="$TARGET"; say running
 OLD=$(git rev-parse HEAD)
 fail() { say "$1"; exit 1; }
-git fetch -q origin "$BRANCH" && git merge -q --ff-only FETCH_HEAD || fail "The code could not be updated. Are there local changes?"
+git fetch -q origin "$BRANCH" && git merge -q --ff-only FETCH_HEAD || fail "No se pudo actualizar el código. ¿Hay cambios locales?"
 SHA=$(git rev-parse HEAD); export ANDEN_SHA="$SHA"
 docker tag "$IMAGE" "$IMAGE:previous"
-docker compose build panel || { git reset -q --keep "$OLD"; fail "The new version did not compile. The current one keeps running."; }
+docker compose build panel || { git reset -q --keep "$OLD"; fail "La versión nueva no compiló. Sigue corriendo la actual."; }
 docker compose up -d --no-build --no-deps panel
 for i in $(seq 1 45); do
   [ "$(docker inspect -f '{{.State.Health.Status}}' "$PANEL" 2>/dev/null)" = healthy ] && { say done; docker image prune -f >/dev/null; exit 0; }
@@ -45,16 +45,16 @@ for i in $(seq 1 45); do
 done
 docker tag "$IMAGE:previous" "$IMAGE"; git reset -q --keep "$OLD"; export ANDEN_SHA="$OLD"
 docker compose up -d --no-build --no-deps --force-recreate panel
-fail "The new version did not start. The previous one was restored."
+fail "La versión nueva no arrancó. Se restauró la anterior."
 `
 export async function start() {
   const i = await check()
-  if (!i.supported) bad('Updates from the panel need the Docker Compose installation')
-  if (i.running) bad('An update is already in progress')
-  if (!i.available) bad('Andén is up to date')
-  if (busy() || anyBusy()) bad('Wait for the current deploys and backups to finish')
+  if (!i.supported) bad('Para actualizar desde el panel hace falta la instalación con Docker Compose')
+  if (i.running) bad('Ya hay una actualización en curso')
+  if (!i.available) bad('Andén está al día')
+  if (busy() || anyBusy()) bad('Esperá a que terminen los deploys y backups en curso')
   const me = await docker.getContainer(os.hostname()).inspect(), src = me.Mounts.find(m => m.Destination === SRC)?.Source, data = me.Mounts.find(m => m.Destination === DATA) as any
-  if (!src || !data) bad('The installation folder is not mounted')
+  if (!src || !data) bad('La carpeta de instalación no está montada')
   const url = git('remote', 'get-url', 'origin'), g = await gitEnv(url), n = Number(g.GIT_CONFIG_COUNT ?? 0)
   const env = { ...g, GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: 'safe.directory', [`GIT_CONFIG_VALUE_${n}`]: src!, TARGET: i.latest, BRANCH: git('rev-parse', '--abbrev-ref', 'HEAD'), IMAGE: me.Config.Image, PANEL: me.Name.slice(1) }
   fs.writeFileSync(state, JSON.stringify({ status: 'running', sha: i.latest, at: Date.now() }))
@@ -69,5 +69,5 @@ export async function tick() {
 }
 export function announce() {
   const l = readState(); if (!l || l.status === 'running' || db.setting('update_seen') === String(l.at)) return
-  db.setSetting('update_seen', String(l.at)); notify(l.status === 'done' ? 'Andén was updated' : 'Andén update failed', l.status === 'done' ? `Version ${l.sha.slice(0, 7)}` : l.status)
+  db.setSetting('update_seen', String(l.at)); notify(l.status === 'done' ? 'Andén se actualizó' : 'Falló la actualización de Andén', l.status === 'done' ? `Versión ${l.sha.slice(0, 7)}` : l.status)
 }

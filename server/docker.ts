@@ -16,7 +16,7 @@ export const ignore = (...codes: number[]) => (e: any) => { if (!codes.includes(
 export async function ensureNetwork(name: string, n: number) {
   try { await docker.getNetwork(name).inspect() } catch (e) {
     ignore(404)(e)
-    if (n > 255 * 40) throw new Error('No private subnets left')
+    if (n > 255 * 40) throw new Error('No quedan subredes privadas libres')
     // Subredes chicas propias: el pool por defecto de Docker se agota cerca de las 30 redes.
     const base = `10.${SUBNET_BASE + (n >> 8)}.${n & 255}`
     await docker.createNetwork({ Name: name, Driver: 'bridge', Labels: { [LABEL]: '1' }, IPAM: { Driver: 'default', Config: [{ Subnet: `${base}.0/24`, Gateway: `${base}.1` }] } })
@@ -36,10 +36,10 @@ export async function exec(container: string, cmd: string[], o: { env?: string[]
   docker.modem.demuxStream(s, out, err)
   let timer: NodeJS.Timeout | undefined
   await new Promise<void>((ok, no) => {
-    timer = setTimeout(() => { s.destroy(); no(new Error('The command timed out')) }, o.timeout ?? 60_000)
+    timer = setTimeout(() => { s.destroy(); no(new Error('El comando tardó demasiado')) }, o.timeout ?? 60_000)
     s.on('end', ok); s.on('close', ok); s.on('error', no)
   }).finally(() => clearTimeout(timer))
-  if (tooBig) throw new Error('The result is too large')
+  if (tooBig) throw new Error('El resultado es demasiado grande')
   return { code: (await ex.inspect()).ExitCode ?? -1, out: Buffer.concat(a), err: Buffer.concat(b).toString() }
 }
 
