@@ -42,6 +42,13 @@ export function enqueue(s: Service, o: { message: string; via: string; config?: 
   return id
 }
 export const busy = () => active.size > 0
+export const isLocked = (sid: string) => chains.has(sid)
+/** Corre algo en la misma fila que los deploys del servicio. */
+export function locked<T>(sid: string, fn: () => Promise<T>): Promise<T> {
+  const r = (chains.get(sid) ?? Promise.resolve()).then(fn), p = r.then(() => {}, () => {})
+  chains.set(sid, p); void p.then(() => { if (chains.get(sid) === p) chains.delete(sid) })
+  return r
+}
 export const wait = (id: string) => active.get(id) ?? Promise.resolve()
 
 export function deployEnv(envId: string, only?: string[]): string[] {
@@ -87,7 +94,7 @@ async function execute(id: string) {
         await pull(image, log).catch(async err => { if (await hasImage(image!)) log(`Pull failed (${err.message}); using the local copy\n`); else throw err })
       }
     } else if (!image || !await hasImage(image)) {
-      const last = db.deployments(s.id).find(x => x.id !== id && x.sha && ['ACTIVE', 'CRASHED', 'COMPLETED', 'REMOVED'].includes(x.status))
+      const last = db.deployments(s.id).find(x => x.id !== id && x.sha && ['ACTIVE', 'SLEEPING', 'CRASHED', 'COMPLETED', 'REMOVED'].includes(x.status))
       const co = src.type === 'repo' ? await clone(src.repo, src.branch, last?.sha ?? null, log) : await unpack(s.id)
       try {
         if (co.sha) db.patchDeployment(id, { sha: co.sha, author: co.author, message: co.message })
@@ -198,7 +205,7 @@ async function execute(id: string) {
   } finally { file.end(); events.emit(`end:${id}`) }
 }
 
-async function healthy(name: string, port: number | null, c: Config) {
+export async function healthy(name: string, port: number | null, c: Config) {
   const t0 = Date.now(), limit = c.healthTimeout * 1000
   let restarts = 0
   for (;;) {
@@ -217,7 +224,9 @@ async function databaseReady(s: Service, name: string, v: Record<string, string>
   const cmd: Record<string, string[]> = {
     supabase: ['pg_isready', '-h', '127.0.0.1'], postgres: ['pg_isready', '-h', '127.0.0.1', '-U', v.POSTGRES_USER ?? 'postgres'],
     mysql: ['mysqladmin', 'ping', '-h', '127.0.0.1', '--protocol=tcp', '--silent'],
-    redis: ['redis-cli', 'ping'], mongo: ['mongosh', '--quiet', '--eval', 'db.runCommand({ping:1}).ok'],
+    redis: ['redis-cli', 'ping'],
+    // Al crearse, Mongo levanta un servidor temporal que sólo escucha en 127.0.0.1: por la dirección de red se espera al definitivo.
+    mongo: ['sh', '-c', 'mongosh --quiet --host "$(hostname -i | cut -d" " -f1)" --eval "db.runCommand({ping:1}).ok"'],
   }
   if (!cmd[s.icon]) return
   for (let i = 0; i < 120; i++) { if ((await exec(name, cmd[s.icon], { timeout: 10_000 }).catch(() => ({ code: 1 }))).code === 0) return; await sleep(1000) }
@@ -301,7 +310,7 @@ export async function checkRepos(only?: string) {
 const prev = new Map<string, { cpu: number; rx: number; tx: number; t: number }>()
 let disks = new Map<string, number>()
 async function sample() {
-  const live = db.allServices().map(s => ({ s, d: db.liveDeployment(s.id) })).filter(x => x.d?.containers.length)
+  const live = db.allServices().map(s => ({ s, d: db.liveDeployment(s.id) })).filter(x => x.d?.containers.length && x.d.status !== 'SLEEPING')
   let changed = false
   await Promise.all(live.map(async ({ s, d }) => {
     let cpu = 0, mem = 0, rx = 0, tx = 0, first = false, running = 0, code = 0

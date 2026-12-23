@@ -10,7 +10,7 @@ import { Backups } from './Server.tsx'
 import { ServiceSettings } from './Settings.tsx'
 const Editor = lazy(() => import('./Editor.tsx'))
 
-const ST: Record<string, [string, string]> = { ACTIVE: ['Online', 'ok'], COMPLETED: ['Completed', 'ok'], CRASHED: ['Crashed', 'bad'], FAILED: ['Deploy failed', 'bad'], QUEUED: ['Queued', 'warn'], BUILDING: ['Building', 'warn'], DEPLOYING: ['Deploying', 'warn'], NEW: ['Ready to deploy', ''], REMOVED: ['Offline', ''], SKIPPED: ['Offline', ''] }
+const ST: Record<string, [string, string]> = { ACTIVE: ['Online', 'ok'], SLEEPING: ['Sleeping', 'nap'], COMPLETED: ['Completed', 'ok'], CRASHED: ['Crashed', 'bad'], FAILED: ['Deploy failed', 'bad'], QUEUED: ['Queued', 'warn'], BUILDING: ['Building', 'warn'], DEPLOYING: ['Deploying', 'warn'], NEW: ['Ready to deploy', ''], REMOVED: ['Offline', ''], SKIPPED: ['Offline', ''] }
 type SNode = Node<{ s: ServiceView; dirty: boolean; active: boolean }, 'service'>
 function Card({ data: { s, dirty, active } }: NodeProps<SNode>) {
   const [t, c] = ST[s.status] ?? ST.NEW

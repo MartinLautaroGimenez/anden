@@ -18,6 +18,11 @@ import * as railway from './railway.ts'
 import * as data from './data.ts'
 import { running } from './data.ts'
 import * as system from './system.ts'
+import * as agent from './agent.ts'
+import * as cloudflare from './cloudflare.ts'
+import * as mcp from './mcp.ts'
+import * as sleeper from './sleep.ts'
+import * as tools from './tools.ts'
 import * as totp from './totp.ts'
 import { uploadFile } from './build.ts'
 import { checkName, copyEnv, createFrom, freeTcpPort, takenDomains, templateViews } from './create.ts'
@@ -54,6 +59,8 @@ app.addHook('onRequest', async (r, rep) => {
   const p = r.routeOptions.url ?? ''
   if (!p.startsWith('/api') && !p.startsWith('/ws')) return
   if (p === '/api/upload/:id') return
+  // Las herramientas del agente y de MCP llaman a esta misma API desde adentro del proceso.
+  if (typeof r.headers['x-anden-internal'] === 'string' && same(r.headers['x-anden-internal'], tools.INTERNAL)) return
   if (!sameOrigin(r) || (p.startsWith('/ws') && !r.headers.origin)) return rep.code(403).send({ error: 'Invalid origin' })
   if (!PUBLIC.has(p) && !userOf(r)) return rep.code(401).send({ error: 'Sign in to continue' })
 })
@@ -238,6 +245,7 @@ app.post('/api/deployments/:id/:action', async r => {
   const d = db.deployment(params(r).id) ?? missing('Deployment'), s = db.service(d.service_id)!
   switch (params(r).action) {
     case 'redeploy': case 'rollback': return { deployed: [engine.enqueue(s, { message: d.message, via: params(r).action, config: d.config, image: d.config.source.type === 'image' ? null : d.image, sha: d.sha, author: d.author })] }
+    case 'wake': if (!await sleeper.wake(s.id)) bad('The service could not start. Check its logs.'); return { ok: true }
     case 'restart': if (!d.containers.length) bad('This deployment is not running'); await engine.restart(d); return { ok: true }
     case 'remove': if (!d.containers.length) bad('This deployment is not running'); await engine.stopDeployment(d); return { ok: true }
     default: return missing('Action')
@@ -260,6 +268,7 @@ app.post('/api/upload/:id', { bodyLimit: 500e6 }, async r => {
 /* ---------- Bases de datos ---------- */
 data.routes(app)
 railway.routes(app)
+cloudflare.routes(app); tools.init(app); mcp.routes(app); agent.routes(app)
 
 /* ---------- Buckets: la API HTTP del filer, desde adentro del contenedor ---------- */
 function objectPath(s: Service, key: unknown): string {
@@ -374,11 +383,12 @@ app.get('/ws/console/:id', { websocket: true }, async (ws: WebSocket, r) => {
 const dist = path.join(cfg.ROOT, 'web/dist')
 if (fs.existsSync(dist)) {
   await app.register(fstatic, { root: dist })
-  app.setNotFoundHandler((r, rep) => r.method === 'GET' && !r.url.startsWith('/api') ? rep.sendFile('index.html') : rep.code(404).send({ error: 'Not found' }))
+  app.setNotFoundHandler((r, rep) => r.method === 'GET' && !/^\/(api|mcp|ws)\b/.test(r.url) ? rep.sendFile('index.html') : rep.code(404).send({ error: 'Not found' }))
 }
 await docker.ping().catch(() => { console.error('No se pudo conectar con Docker. ¿Está corriendo y tenés permisos sobre /var/run/docker.sock?'); process.exit(1) })
 await engine.start()
 system.startJobs()
+engine.every(Number(process.env.SLEEP_MINUTE_MS ?? 60_000) / 4, sleeper.tick); engine.every(15_000, cloudflare.tick)
 await app.listen({ port: cfg.PORT, host: cfg.HOST })
 console.log(`Andén escuchando en http://${cfg.HOST}:${cfg.PORT}`)
 if (!hasUser()) console.log(`Código de configuración inicial: ${setupCode}`)

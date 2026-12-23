@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { EnvView } from '../../server/types.ts'
 
+/** Abre el panel de Claude con una pregunta ya escrita. */
+export const askClaude = (text: string) => dispatchEvent(new CustomEvent('ask-claude', { detail: text }))
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
   const j = await r.json().catch(() => ({ error: `Error ${r.status}` }))

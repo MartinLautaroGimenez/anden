@@ -3,6 +3,7 @@ import qrcode from 'qrcode-generator'
 import { Archive, CircleAlert, CircleCheck, LoaderCircle, Plus } from 'lucide-react'
 import { act, ago, api, bytes, go, usePoll, type Ctx, type ServerInfo, type ServiceView } from './api.ts'
 import { Btn, Confirm, CopyBtn, Item, Menu, Modal, Toggle } from './ui.tsx'
+import { ClaudeKey, Cloudflare, Tokens } from './Connect.tsx'
 import type { UpdateInfo } from '../../server/update.ts'
 import type { BackupRow, Settings as BackupSettings } from '../../server/backups.ts'
 import type { Alerts } from '../../server/alerts.ts'
@@ -60,6 +61,9 @@ export function Account({ server, reload }: { server: ServerInfo; reload: () => 
     <section className="block"><h2>This server</h2><p className="dim">{server.cpus} vCPU · {(server.memMb / 1024).toFixed(1)} GB of memory · Domains under <code>{server.baseDomain}</code></p>{d && <><p>Disk: {bytes(d.free)} free of {bytes(d.total)}</p><div className={`bar ${d.used > 0.85 ? 'hot' : ''}`}><i style={{ width: `${d.used * 100}%` }} /></div><p className="dim">Build cache: {bytes(d.cache)}. Cache older than a week is removed every day. Cleaning never touches your data; the next build is slower.</p><Btn disabled={clean} onClick={async () => { setClean(true); const r = await act(() => api<{ freed: number }>('/system/clean', 'POST', {}), 'Cleanup finished'); if (r) await sys.reload(); setClean(false) }}>{clean ? 'Cleaning…' : 'Clean up now'}</Btn></>}</section>
     {p && <Update {...p} />}
     <Security />
+    <ClaudeKey />
+    <Tokens />
+    <Cloudflare />
     {p && <BackupConfig {...p} />}
     {p && <AlertConfig {...p} />}
     <section className="block"><h2>GitHub</h2>{server.github ? <><p>Connected with <b>{server.github}</b>.</p><div className="btns"><Btn onClick={() => go('/new')}>Deploy a repository</Btn>{server.githubApp && <a className="btn" href={`${server.githubApp}/installations/new`} target="_blank" rel="noreferrer">Choose repositories</a>}<Btn kind="danger" onClick={() => act(async () => { await api('/github', 'PUT', { token: '' }); await reload() }, 'Disconnected')}>Disconnect</Btn></div></> : <><p className="dim">Andén creates a private GitHub App in your account, with read access to the repositories you choose. GitHub asks you to confirm twice: once to create it and once to install it.</p><Btn kind="primary" onClick={() => act(async () => { const r = await api('/github/app/manifest'), f = document.createElement('form'), i = document.createElement('input'); f.method = 'post'; f.action = r.url; i.type = 'hidden'; i.name = 'manifest'; i.value = JSON.stringify(r.manifest); f.append(i); document.body.append(f); f.submit() })}>Connect GitHub</Btn>

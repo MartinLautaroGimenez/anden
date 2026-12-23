@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import { Braces, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock, CornerDownRight, Eye, EyeOff, File as FileIcon, Folder, Globe, KeyRound, LoaderCircle, Maximize2, Play, Plug, Plus, Search, Trash2, Upload, X } from 'lucide-react'
-import { act, ago, api, bytes, copy, record, usePoll, ws, type Config, type Ctx, type Deployment, type MetricPoint, type ServiceView } from './api.ts'
+import { Braces, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock, CornerDownRight, Eye, EyeOff, File as FileIcon, Folder, Globe, KeyRound, LoaderCircle, Maximize2, Play, Plug, Plus, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { act, ago, api, askClaude, bytes, copy, record, usePoll, ws, type Config, type Ctx, type Deployment, type MetricPoint, type ServiceView } from './api.ts'
 import { Avatar, Btn, CopyBtn, Icon, Item, Menu, Modal } from './ui.tsx'
 
 type P = Ctx & { s: ServiceView }
@@ -16,7 +16,7 @@ export const patch = (c: Ctx, id: string, config: Partial<Config>) => act(async 
 
 /* ---------- Deployments ---------- */
 type Dep = Omit<Deployment, 'config' | 'containers'> & { replicas: number; builder: string }
-const BUSY = ['QUEUED', 'BUILDING', 'DEPLOYING'], LIVE = ['ACTIVE', 'CRASHED', 'COMPLETED']
+const BUSY = ['QUEUED', 'BUILDING', 'DEPLOYING'], LIVE = ['ACTIVE', 'SLEEPING', 'CRASHED', 'COMPLETED']
 export function Deployments({ s, server, reload }: P) {
   const { data, reload: again } = usePoll<Dep[]>(`/services/${s.id}/deployments`, 1500)
   const [open, setOpen] = useState<{ d: Dep; tab: 'build' | 'deploy' } | null>(null), [hist, setHist] = useState(true), [skipped, setSkipped] = useState(true)
@@ -25,9 +25,11 @@ export function Deployments({ s, server, reload }: P) {
   const doIt = (d: Dep, a: string, m: string) => act(async () => { await api(`/deployments/${d.id}/${a}`, 'POST', {}); await again(); await reload() }, m)
   const card = (d: Dep) => { const live = LIVE.includes(d.status), busy = BUSY.includes(d.status); return <article key={d.id} className={`dep ${d.status.toLowerCase()}`}>
     <div className="dep-main"><span className={`badge ${d.status.toLowerCase()}`}>{d.status}</span><Avatar name={d.author ?? s.name} /><button type="button" className="dep-t" onClick={() => setOpen({ d, tab: live ? 'deploy' : 'build' })}><b>{d.message}</b><small>{ago(d.created)} via {d.via}{d.sha && <> · <code>{d.sha.slice(0, 7)}</code></>}</small></button>
+      {(d.status === 'FAILED' || d.status === 'CRASHED') && <Btn onClick={() => askClaude(`Why did the deployment ${d.id} of ${s.name} fail, and how do I fix it?`)}><Sparkles size={14} />Explain</Btn>}
+      {d.status === 'SLEEPING' && <Btn onClick={() => doIt(d, 'wake', 'Service awake')}>Wake up</Btn>}
       {(live || busy || d.status === 'FAILED') && <Btn onClick={() => setOpen({ d, tab: live ? 'deploy' : 'build' })}>View logs</Btn>}
-      <Menu label="Deployment actions"><Item onClick={() => setOpen({ d, tab: 'build' })}>Build logs</Item><Item onClick={() => setOpen({ d, tab: 'deploy' })}>Deploy logs</Item>{!busy && <Item onClick={() => doIt(d, d.status === 'REMOVED' ? 'rollback' : 'redeploy', 'Deploying')}>{d.status === 'REMOVED' ? 'Rollback' : 'Redeploy'}</Item>}{live && <><Item onClick={() => doIt(d, 'restart', 'Restarted')}>Restart</Item><Item danger onClick={() => doIt(d, 'remove', 'Deployment removed')}>Remove</Item></>}</Menu></div>
-    {top.includes(d) && <div className="dep-foot">{busy ? <LoaderCircle size={16} className="spin" /> : d.status === 'ACTIVE' || d.status === 'COMPLETED' ? <CircleCheck size={16} /> : <CircleAlert size={16} />}<span>{busy ? { QUEUED: 'Waiting in queue', BUILDING: 'Building the image', DEPLOYING: 'Starting and checking health' }[d.status as 'QUEUED'] : d.status === 'ACTIVE' ? 'Deployment successful' : d.status === 'COMPLETED' ? 'The process finished' : d.error ?? 'The container stopped unexpectedly'}</span></div>}
+      <Menu label="Deployment actions"><Item onClick={() => setOpen({ d, tab: 'build' })}>Build logs</Item><Item onClick={() => setOpen({ d, tab: 'deploy' })}>Deploy logs</Item>{!busy && <Item onClick={() => doIt(d, d.status === 'REMOVED' ? 'rollback' : 'redeploy', 'Deploying')}>{d.status === 'REMOVED' ? 'Rollback' : 'Redeploy'}</Item>}{live && <>{d.status !== 'SLEEPING' && <Item onClick={() => doIt(d, 'restart', 'Restarted')}>Restart</Item>}<Item danger onClick={() => doIt(d, 'remove', 'Deployment removed')}>Remove</Item></>}</Menu></div>
+    {top.includes(d) && <div className="dep-foot">{busy ? <LoaderCircle size={16} className="spin" /> : ['ACTIVE', 'SLEEPING', 'COMPLETED'].includes(d.status) ? <CircleCheck size={16} /> : <CircleAlert size={16} />}<span>{busy ? { QUEUED: 'Waiting in queue', BUILDING: 'Building the image', DEPLOYING: 'Starting and checking health' }[d.status as 'QUEUED'] : d.status === 'ACTIVE' ? 'Deployment successful' : d.status === 'SLEEPING' ? 'Sleeping. The next visit wakes it up.' : d.status === 'COMPLETED' ? 'The process finished' : d.error ?? 'The container stopped unexpectedly'}</span></div>}
   </article> }
   return <div className="body">
     <div className="dep-info">{s.config.domains[0] ? <a href={`${server.scheme}://${s.config.domains[0]}${server.port}`} target="_blank" rel="noreferrer"><Globe size={15} />{s.config.domains[0]}</a> : <span className="dim"><Globe size={15} />Not exposed to the internet</span>}<span className="dim right">{s.config.cron ? <><Clock size={14} />{s.config.cron} UTC</> : `${s.config.replicas} Replica${s.config.replicas > 1 ? 's' : ''}`}</span></div>

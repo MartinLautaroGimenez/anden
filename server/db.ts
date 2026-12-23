@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS services(id TEXT PRIMARY KEY, env_id TEXT NOT NULL RE
 CREATE TABLE IF NOT EXISTS deployments(id TEXT PRIMARY KEY, service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE, status TEXT NOT NULL, message TEXT NOT NULL, via TEXT NOT NULL, sha TEXT, author TEXT, image TEXT, containers TEXT NOT NULL DEFAULT '[]', port INTEGER, config TEXT NOT NULL, error TEXT, created INTEGER NOT NULL, finished INTEGER);
 CREATE INDEX IF NOT EXISTS dep_service ON deployments(service_id, created);
 CREATE TABLE IF NOT EXISTS metrics(service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE, ts INTEGER NOT NULL, cpu REAL, mem REAL, rx REAL, tx REAL, disk REAL);
+CREATE TABLE IF NOT EXISTS api_tokens(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT UNIQUE NOT NULL, write INTEGER NOT NULL, created INTEGER NOT NULL, used INTEGER);
 CREATE INDEX IF NOT EXISTS met ON metrics(service_id, ts);
 `)
 
@@ -84,7 +85,7 @@ export const deployments = (sid: string, limit = 50): Deployment[] => all('SELEC
 export const deployment = (id: string): Deployment | undefined => { const r = get('SELECT * FROM deployments WHERE id=?', id); return r && toDep(r) }
 /** El deployment que está (o debería estar) corriendo. */
 export const liveDeployment = (sid: string): Deployment | undefined => {
-  const r = get("SELECT * FROM deployments WHERE service_id=? AND status IN ('ACTIVE','CRASHED','COMPLETED') ORDER BY created DESC, rowid DESC LIMIT 1", sid)
+  const r = get("SELECT * FROM deployments WHERE service_id=? AND status IN ('ACTIVE','SLEEPING','CRASHED','COMPLETED') ORDER BY created DESC, rowid DESC LIMIT 1", sid)
   return r && toDep(r)
 }
 

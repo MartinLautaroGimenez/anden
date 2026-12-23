@@ -1,11 +1,14 @@
 /** Proxy de entrada: un Traefik que se conecta a la red de cada entorno. Cambia las rutas sin cerrar los puertos, así un deploy no corta conexiones. */
 import crypto from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { ACME_EMAIL, HTTPS_PORT, HTTP_PORT, PREFIX, TLS } from './config.ts'
 import * as db from './db.ts'
 import { LABEL, connect, docker, edgeName, ensureNetwork, exec, hasImage, ignore, netName, pull, putFile, removeContainer } from './docker.ts'
 
 const IMAGE = 'traefik:v3', PRIVATE = '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8'
-export const coreNet = `${PREFIX}-core`
+export const coreNet = `${PREFIX}-core`, wakerName = `${PREFIX}-waker`
+/** Clave con la que el despertador reenvía un pedido sin pasar otra vez por la redirección a HTTPS. */
+export const wakeKey = () => { let k = db.setting('wake_key'); if (!k) db.setSetting('wake_key', k = crypto.randomBytes(24).toString('hex')); return k }
 
 /** JSON es YAML válido. Los dominios ya vienen validados, así que no pueden escapar de la regla. */
 function routes(): Record<string, any> {
@@ -23,10 +26,11 @@ function routes(): Record<string, any> {
   if (panel && up) add('panel', [panel], [`http://${up}`])
   for (const s of db.allServices()) {
     const d = db.liveDeployment(s.id)
-    if (!d?.containers.length || !d.port || !d.config.domains.length || d.status !== 'ACTIVE' || d.config.cron) continue
-    add(s.id, d.config.domains, d.containers.map(c => `http://${c}:${d.port}`))
+    if (!d?.containers.length || !d.port || !d.config.domains.length || !['ACTIVE', 'SLEEPING'].includes(d.status) || d.config.cron) continue
+    add(s.id, d.config.domains, d.status === 'SLEEPING' ? [`http://${wakerName}:8080`] : d.containers.map(c => `http://${c}:${d.port}`))
+    if (d.status === 'ACTIVE' && d.config.sleep) routers[`${s.id}-wake`] = { entryPoints: ['web'], priority: 100_000, rule: `(${d.config.domains.map(x => `Host(\`${x}\`)`).join(' || ')}) && Header(\`X-Anden-Wake\`, \`${wakeKey()}\`)`, service: s.id, middlewares: ['awake'] }
   }
-  const middlewares: any = { again: { retry: { attempts: 3, initialInterval: '100ms' } }, https: { redirectScheme: { scheme: 'https', permanent: true } } }
+  const middlewares: any = { awake: { headers: { customRequestHeaders: { 'X-Anden-Wake': '' } } }, again: { retry: { attempts: 3, initialInterval: '100ms' } }, https: { redirectScheme: { scheme: 'https', permanent: true } } }
   return { http: { ...(Object.keys(routers).length ? { routers, services } : {}), middlewares } }
 }
 
@@ -48,20 +52,21 @@ export const reload = (): Promise<void> => {
 
 export async function start() {
   await ensureNetwork(coreNet, 0)
+  const Cmd = [
+    '--entrypoints.web.address=:80', `--entrypoints.web.forwardedHeaders.trustedIPs=${PRIVATE}`, '--entrypoints.web.transport.respondingTimeouts.readTimeout=0',
+    // La API y las métricas sólo escuchan dentro del propio contenedor.
+    '--entrypoints.traefik.address=127.0.0.1:8080', '--api.insecure=true', '--api.dashboard=false', '--metrics.prometheus=true', '--serverstransport.forwardingtimeouts.idleconntimeout=10s',
+    '--providers.file.directory=/dyn', '--providers.providersThrottleDuration=100ms', '--log.level=WARN', '--global.checkNewVersion=false', '--global.sendAnonymousUsage=false',
+    ...(TLS === 'auto' ? ['--entrypoints.websecure.address=:443', '--entrypoints.websecure.transport.respondingTimeouts.readTimeout=0', '--certificatesresolvers.le.acme.storage=/data/acme.json', '--certificatesresolvers.le.acme.httpchallenge.entrypoint=web', ...(ACME_EMAIL ? [`--certificatesresolvers.le.acme.email=${ACME_EMAIL}`] : [])] : []),
+  ]
   const c = docker.getContainer(edgeName)
   let info = await c.inspect().catch(e => { ignore(404)(e); return null })
-  if (info && info.Config.Image !== IMAGE) { await removeContainer(edgeName, 2); info = null }
+  if (info && (info.Config.Image !== IMAGE || !isDeepStrictEqual(info.Config.Cmd, Cmd))) { await removeContainer(edgeName, 2); info = null }
   if (!info) {
     if (!await hasImage(IMAGE)) await pull(IMAGE, () => {})
     await docker.createContainer({
       name: edgeName, Image: IMAGE, Labels: { [LABEL]: '1' }, ExposedPorts: { '80/tcp': {}, '443/tcp': {} },
-      Cmd: [
-        '--entrypoints.web.address=:80', `--entrypoints.web.forwardedHeaders.trustedIPs=${PRIVATE}`, '--entrypoints.web.transport.respondingTimeouts.readTimeout=0',
-        // La API sólo escucha dentro del propio contenedor.
-        '--entrypoints.traefik.address=127.0.0.1:8080', '--api.insecure=true', '--api.dashboard=false',
-        '--providers.file.directory=/dyn', '--providers.providersThrottleDuration=100ms', '--log.level=WARN', '--global.checkNewVersion=false', '--global.sendAnonymousUsage=false',
-        ...(TLS === 'auto' ? ['--entrypoints.websecure.address=:443', '--entrypoints.websecure.transport.respondingTimeouts.readTimeout=0', '--certificatesresolvers.le.acme.storage=/data/acme.json', '--certificatesresolvers.le.acme.httpchallenge.entrypoint=web', ...(ACME_EMAIL ? [`--certificatesresolvers.le.acme.email=${ACME_EMAIL}`] : [])] : []),
-      ],
+      Cmd,
       HostConfig: {
         RestartPolicy: { Name: 'always' }, NetworkMode: coreNet, Binds: [`${PREFIX}-edge-data:/data`],
         PortBindings: { '80/tcp': [{ HostPort: String(HTTP_PORT) }], ...(TLS === 'auto' ? { '443/tcp': [{ HostPort: String(HTTPS_PORT) }] } : {}) },

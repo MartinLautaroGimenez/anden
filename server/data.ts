@@ -6,7 +6,7 @@ import { bad } from './model.ts'
 import type { Service } from './types.ts'
 
 const svc = (r: FastifyRequest) => db.service((r.params as any).id) ?? bad('Service not found')
-export const running = (s: Service) => { const d = db.liveDeployment(s.id); return d?.status === 'ACTIVE' && d.containers[0] ? d : bad('The service is not running') }
+export const running = (s: Service) => { const d = db.liveDeployment(s.id); return d?.status === 'ACTIVE' && d.containers[0] ? d : bad(d?.status === 'SLEEPING' ? 'The service is asleep. Wake it up first.' : 'The service is not running') }
 type Cell = string | null
 const NULL = '\u0001null'
 function csv(t: string): Cell[][] {

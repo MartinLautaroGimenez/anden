@@ -36,7 +36,7 @@ export interface Config {
   /** Minutos sin visitas antes de detenerse; 0 = nunca. */
   sleep: number
 }
-export type Status = 'QUEUED' | 'BUILDING' | 'DEPLOYING' | 'ACTIVE' | 'COMPLETED' | 'FAILED' | 'CRASHED' | 'REMOVED' | 'SKIPPED'
+export type Status = 'QUEUED' | 'BUILDING' | 'DEPLOYING' | 'ACTIVE' | 'SLEEPING' | 'COMPLETED' | 'FAILED' | 'CRASHED' | 'REMOVED' | 'SKIPPED'
 export type Kind = 'repo' | 'image' | 'database' | 'function' | 'bucket' | 'sandbox'
 export interface Project { id: string; name: string; created: number; previews: { on: boolean; skip: string[] } }
 export interface Env { n: number; id: string; project_id: string; name: string; shared: Record<string, string>; pr: { repo: string; number: number } | null }

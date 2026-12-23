@@ -11,12 +11,14 @@
     "dev:web": "vite web",
     "build": "vite build web",
     "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=ExperimentalWarning --test test/unit.test.ts",
-    "test:e2e": "node --disable-warning=ExperimentalWarning --test test/e2e.test.ts test/e2e-integraciones.test.ts"
+    "test": "node --disable-warning=ExperimentalWarning --test test/unit.test.ts test/asistente.test.ts",
+    "test:e2e": "node --disable-warning=ExperimentalWarning --test test/e2e.test.ts test/e2e-integraciones.test.ts test/e2e-asistente.test.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.8",
+    "@modelcontextprotocol/server": "^2.6.0",
     "dockerode": "^5.0.1",
     "fastify": "^5.12.10",
     "nodemailer": "^11.1.0",
@@ -29,6 +31,7 @@
     "@codemirror/theme-one-dark": "^6.1.3",
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@types/dockerode": "^4.0.2",
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
