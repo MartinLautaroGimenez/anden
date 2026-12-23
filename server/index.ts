@@ -141,7 +141,7 @@ const title = (n: unknown): string => typeof n === 'string' && n.trim() && n.len
 function view(s: Service, projectName: string, envName: string): ServiceView {
   const { deployed, token, ...rest } = s, latest = db.deployments(s.id, 1)[0], live = db.liveDeployment(s.id)
   const busy = latest && ['QUEUED', 'BUILDING', 'DEPLOYING', 'FAILED'].includes(latest.status)
-  return { ...rest, isNew: !deployed, slug: slug(s.name), live: !!live, status: busy ? latest.status : live?.status ?? latest?.status ?? 'NEW', provided: providedVars(s, projectName, envName), latest: latest ? { id: latest.id, status: latest.status, error: latest.error } : null }
+  return { ...rest, isNew: !deployed, slug: slug(s.name), live: !!live, status: busy ? latest.status : live?.status ?? latest?.status ?? 'NEW', provided: providedVars(s, projectName, envName), latest: latest ? { id: latest.id, status: latest.status, error: latest.error } : null, repoFile: ['repo', 'upload'].includes(s.config.source.type) ? db.repoFile(s.id) : null }
 }
 app.get('/api/projects', async () => db.projects().map(p => ({ ...p, envs: db.envs(p.id).map(e => ({ id: e.id, name: e.name, pr: e.pr })), services: db.envs(p.id).slice(0, 1).flatMap(e => db.services(e.id).map(s => ({ name: s.name, icon: s.icon, status: view(s, '', '').status }))) })))
 app.post('/api/projects', async r => {
@@ -235,7 +235,7 @@ app.post('/api/services/:id/tcp', async r => {
   db.saveConfig(s.id, { ...s.config, tcp: { port, hostPort: s.config.tcp?.hostPort ?? freeTcpPort() } }); return { ok: true }
 })
 app.get('/api/services/:id/resolved', async r => { const s = svc(r), e = db.env(s.env_id)!; return new Resolver(db.services(e.id), e, db.project(e.project_id)!.name).vars(s) })
-app.get('/api/services/:id/deployments', async r => db.deployments(svc(r).id).map(({ config, containers, ...d }) => ({ ...d, builder: config.source.type, replicas: config.replicas })))
+app.get('/api/services/:id/deployments', async r => db.deployments(svc(r).id).map(({ config, base, repoFile, containers, ...d }) => ({ ...d, builder: config.source.type, replicas: config.replicas })))
 app.get('/api/services/:id/metrics', async r => {
   const min = Math.min(10080, Math.max(5, Number((r.query as any).minutes) || 15)), size = Math.max(1, Math.round(min * 60_000 / 180))
   return db.all('SELECT MAX(ts) ts, AVG(cpu) cpu, AVG(mem) mem, AVG(rx) rx, AVG(tx) tx, MAX(disk) disk FROM metrics WHERE service_id=? AND ts>? GROUP BY ts/? ORDER BY ts', svc(r).id, Date.now() - min * 60_000, size)
@@ -244,7 +244,7 @@ app.post('/api/services/:id/deploy', async r => ({ deployed: engine.deployEnv(sv
 app.post('/api/deployments/:id/:action', async r => {
   const d = db.deployment(params(r).id) ?? missing('Deployment'), s = db.service(d.service_id)!
   switch (params(r).action) {
-    case 'redeploy': case 'rollback': return { deployed: [engine.enqueue(s, { message: d.message, via: params(r).action, config: d.config, image: d.config.source.type === 'image' ? null : d.image, sha: d.sha, author: d.author })] }
+    case 'redeploy': case 'rollback': return { deployed: [engine.enqueue(s, { message: d.message, via: params(r).action, config: d.base, repoFile: d.repoFile, image: d.config.source.type === 'image' ? null : d.image, sha: d.sha, author: d.author })] }
     case 'wake': if (!await sleeper.wake(s.id)) bad('The service could not start. Check its logs.'); return { ok: true }
     case 'restart': if (!d.containers.length) bad('This deployment is not running'); await engine.restart(d); return { ok: true }
     case 'remove': if (!d.containers.length) bad('This deployment is not running'); await engine.stopDeployment(d); return { ok: true }

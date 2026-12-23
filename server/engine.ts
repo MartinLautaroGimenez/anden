@@ -10,8 +10,9 @@ import { notify } from './alerts.ts'
 import { forget, isBusy } from './backups.ts'
 import { gh } from './github.ts'
 import { build, clone, remoteHead, unpack, watchMatches } from './build.ts'
-import { Resolver, cronMatches, deployOrder, needsBuild, references, slug } from './model.ts'
-import type { Config, Deployment, Env, Service } from './types.ts'
+import { readRepoFile } from './repofile.ts'
+import { Resolver, applyPatch, cronMatches, deployOrder, needsBuild, references, slug } from './model.ts'
+import type { Config, Deployment, Env, RepoFile, Service } from './types.ts'
 import { PREFIX, PRIVATE_SUFFIX } from './config.ts'
 
 export const events = new EventEmitter().setMaxListeners(0)
@@ -30,10 +31,12 @@ async function slot<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /** Encola un deployment. Los de un mismo servicio corren de a uno. */
-export function enqueue(s: Service, o: { message: string; via: string; config?: Config; image?: string | null; sha?: string | null; author?: string | null; after?: Promise<void>[] }): string {
+export function enqueue(s: Service, o: { message: string; via: string; config?: Config; image?: string | null; sha?: string | null; author?: string | null; repoFile?: RepoFile | null; after?: Promise<void>[] }): string {
   const config = o.config ?? s.config
   const id = db.insertDeployment(s.id, config, o.message, o.via)
   if (o.image) db.patchDeployment(id, { image: o.image, sha: o.sha ?? null, author: o.author ?? null })
+  // Al reutilizar una imagen no se vuelve a leer el repositorio: se conserva lo que decía su archivo.
+  if (o.image && o.repoFile) db.saveRepoFile(id, o.repoFile)
   db.saveDeployed(s.id, config)
   const prev = chains.get(s.id) ?? Promise.resolve()
   const p: Promise<void> = Promise.allSettled([prev, ...(o.after ?? [])]).then(() => execute(id)).catch(e => console.error('deploy', id, e))
@@ -57,10 +60,12 @@ export function deployEnv(envId: string, only?: string[]): string[] {
   const jobs = new Map<string, Promise<void>>(), out: string[] = []
   for (const id of deployOrder(ids, deps)) {
     const s = list.find(x => x.id === id)!, live = db.liveDeployment(id)
-    const reuse = !!live?.image && !!s.deployed && s.config.source.type !== 'image' && !needsBuild(live.config, s.config)
+    // Pedir el deploy de un servicio sin cambios pendientes significa traer el último commit.
+    const same = JSON.stringify(s.config) === JSON.stringify(s.deployed)
+    const reuse = !same && !!live?.image && !!s.deployed && s.config.source.type !== 'image' && !needsBuild(live.config, { ...s.config, ...live.repoFile?.patch })
     const dep = enqueue(s, {
       message: live && reuse ? live.message : s.config.source.type === 'image' ? s.config.source.image : live ? 'Deploy changes' : 'Initial deploy', via: 'panel',
-      ...(reuse ? { image: live!.image, sha: live!.sha, author: live!.author } : {}),
+      ...(reuse ? { image: live!.image, sha: live!.sha, author: live!.author, repoFile: live!.repoFile } : {}),
       after: deps(id).map(d => jobs.get(d)).filter(x => !!x),
     })
     jobs.set(id, wait(dep)); out.push(dep)
@@ -76,7 +81,8 @@ function context(sid: string) {
 async function execute(id: string) {
   const d = db.deployment(id), ctx = d && context(d.service_id)
   if (!d || !ctx || d.status !== 'QUEUED') return
-  const { e, p } = ctx, s: Service = { ...ctx.s, config: d.config }, c = d.config
+  const { e, p } = ctx, s: Service = { ...ctx.s, config: d.config }
+  let c = d.config
   const file = fs.createWriteStream(buildLog(id), { flags: 'a', mode: 0o600 })
   const log = (t: string) => { file.write(t); events.emit(`log:${id}`, t) }
   const step = (t: string) => log(`\x1b[35m==> ${t}\x1b[0m\n`)
@@ -98,6 +104,10 @@ async function execute(id: string) {
       const co = src.type === 'repo' ? await clone(src.repo, src.branch, last?.sha ?? null, log) : await unpack(s.id)
       try {
         if (co.sha) db.patchDeployment(id, { sha: co.sha, author: co.author, message: co.message })
+        const rf = readRepoFile(co.dir, d.base, e)
+        s.config = c = rf?.config ?? d.base
+        if (rf) { co.dockerfile = rf.dockerfile; log(`Using ${rf.file.name}: ${Object.entries(rf.file.set).map(([k, v]) => `${k} = ${v}`).join(', ') || 'no settings'}\n${rf.file.ignored.length ? `Not supported, ignored: ${rf.file.ignored.join(', ')}\n` : ''}`) }
+        db.saveRepoFile(id, rf?.file ?? null)
         if (d.via === 'GitHub' && c.watch.length && co.changed && !watchMatches(c.watch, co.changed)) {
           log('No changes in the watch paths. Skipping.\n')
           db.patchDeployment(id, { status: 'SKIPPED', finished: Date.now() }); return
@@ -105,7 +115,7 @@ async function execute(id: string) {
         image = imgName(s.id, id)
         await slot(() => build(co, c, vars, image!, log))
       } finally { fs.rmSync(co.dir, { recursive: true, force: true }) }
-    } else step('Reusing the existing image')
+    } else { step('Reusing the existing image'); if (d.repoFile) s.config = c = applyPatch(d.base, d.repoFile.patch) }
     const info = await hasImage(image)
     if (!info) throw new Error(`Image ${image} not found`)
 

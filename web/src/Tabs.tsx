@@ -15,7 +15,7 @@ export const patch = (c: Ctx, id: string, config: Partial<Config>) => act(async 
 })
 
 /* ---------- Deployments ---------- */
-type Dep = Omit<Deployment, 'config' | 'containers'> & { replicas: number; builder: string }
+type Dep = Omit<Deployment, 'config' | 'base' | 'repoFile' | 'containers'> & { replicas: number; builder: string }
 const BUSY = ['QUEUED', 'BUILDING', 'DEPLOYING'], LIVE = ['ACTIVE', 'SLEEPING', 'CRASHED', 'COMPLETED']
 export function Deployments({ s, server, reload }: P) {
   const { data, reload: again } = usePoll<Dep[]>(`/services/${s.id}/deployments`, 1500)

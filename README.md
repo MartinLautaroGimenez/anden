@@ -44,6 +44,10 @@ Instalá con `git clone`: Andén avisa cuando hay una versión nueva y se actual
 
 *New → Import from Railway* copia servicios, variables, referencias y, si querés, los datos de Postgres. Sólo lee de Railway. Los servicios quedan listos sin arrancar, para que nada corra dos veces. No se copian: archivos de volúmenes, buckets, funciones ni datos de MySQL, Redis y MongoDB; el informe final indica qué revisar.
 
+## railway.json
+
+Si el repositorio trae `railway.json` o `railway.toml`, Andén lo lee en cada deploy desde la carpeta del servicio o desde la raíz. Como en Railway, sus valores mandan sobre los del panel, incluidos los de `environments`. *Settings* muestra cuáles se aplicaron. Los planes de Nixpacks y las regiones se ignoran.
+
 ## Claude
 
 *Server Settings → Claude* pide una clave de la API de Anthropic y activa el asistente: crea servicios a partir de una descripción, lee logs y explica por qué falló un deploy. Pide permiso antes de desplegar, reiniciar o volver atrás, y no puede borrar nada. A Anthropic se envían tus mensajes, la configuración y los logs que lee; los valores de las variables no, y las claves que aparezcan en los logs se tapan cuando se reconocen. El modelo se cambia con `AGENT_MODEL`.

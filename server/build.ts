@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DATA, GIT_PROTOCOLS, RAILPACK_VERSION } from './config.ts'
 import { tokenFor } from './github.ts'
+import { inRepo } from './repofile.ts'
 import type { Config } from './types.ts'
 
 type Log = (s: string) => void
@@ -34,7 +35,7 @@ export async function remoteHead(repo: string, branch: string): Promise<string |
   const out = await sh('git', ['ls-remote', '--', repo, branch ? `refs/heads/${branch}` : 'HEAD'], { env: await gitEnv(repo), timeout: 30_000 })
   return out.split(/\s/)[0] || null
 }
-export interface Checkout { dir: string; sha: string | null; message: string | null; author: string | null; changed: string[] | null }
+export interface Checkout { dir: string; sha: string | null; message: string | null; author: string | null; changed: string[] | null; /** Dockerfile con otro nombre, definido en railway.json. */ dockerfile?: string | null }
 export async function clone(repo: string, branch: string, prev: string | null, log: Log): Promise<Checkout> {
   const env = await gitEnv(repo), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-src-'))
   try {
@@ -125,12 +126,12 @@ export async function build(co: Checkout, c: Config, vars: Record<string, string
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-build-'))
   try {
     const args = ['buildx', 'build', '--load', '--progress', 'plain', '-t', image], env: Record<string, string> = {}
-    const own = path.join(ctx, 'Dockerfile')
+    const own = (co.dockerfile && inRepo(root, [c.rootDir, ''], co.dockerfile)) || path.join(ctx, co.dockerfile || 'Dockerfile')
     const useDocker = c.builder === 'dockerfile' || (c.builder === 'auto' && fs.existsSync(own))
     const auto = useDocker || c.builder === 'railpack' ? null : detect(ctx, c)
     if (useDocker) {
-      if (!fs.existsSync(own)) throw new Error('No Dockerfile found in the root directory')
-      log('Using Dockerfile\n')
+      if (!fs.existsSync(own)) throw new Error(co.dockerfile ? `${co.dockerfile} was not found in the repository` : 'No Dockerfile found in the root directory')
+      log(`Using ${co.dockerfile || 'Dockerfile'}\n`)
       // Sólo se pasan las variables que el Dockerfile declara con ARG.
       const declared = new Set([...fs.readFileSync(own, 'utf8').matchAll(/^\s*ARG\s+(\w+)/gim)].map(m => m[1]))
       for (const [k, v] of Object.entries(vars)) if (declared.has(k) && !RESERVED.test(k)) { env[k] = v; args.push('--build-arg', k) }

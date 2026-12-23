@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DATA } from './config.ts'
 import { baseConfig } from './model.ts'
-import type { Config, Deployment, Env, Project, Service } from './types.ts'
+import type { Config, Deployment, Env, Project, RepoFile, Service } from './types.ts'
 
 fs.mkdirSync(path.join(DATA, 'logs'), { recursive: true, mode: 0o700 })
 
@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS met ON metrics(service_id, ts);
 if (!(db.prepare('PRAGMA table_info(users)').all() as any[]).some(c => c.name === 'totp')) db.exec('ALTER TABLE users ADD COLUMN totp TEXT; ALTER TABLE users ADD COLUMN totp_step INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN codes TEXT')
 
 const addColumn = (t: string, c: string, def: string) => { if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some(x => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`) }
-addColumn('services', 'grp', 'TEXT'); addColumn('envs', 'pr', 'TEXT'); addColumn('projects', 'previews', 'TEXT')
+addColumn('services', 'grp', 'TEXT'); addColumn('envs', 'pr', 'TEXT'); addColumn('projects', 'previews', 'TEXT'); addColumn('deployments', 'repo_file', 'TEXT')
 
 type P = string | number | null
 export const all = (sql: string, ...p: P[]) => db.prepare(sql).all(...p) as any[]
@@ -69,7 +69,7 @@ const toEnv = (r: any): Env => ({ ...r, shared: JSON.parse(decrypt(r.shared)), p
 const cfg = (t: string): Config => { const c = JSON.parse(decrypt(t)); return { ...baseConfig(c.source), ...c } }
 const toProject = (r: any): Project => ({ ...r, previews: { on: false, skip: [], ...JSON.parse(r.previews ?? '{}') } })
 const toService = (r: any): Service => ({ ...r, config: cfg(r.config), deployed: r.deployed ? cfg(r.deployed) : null })
-const toDep = (r: any): Deployment => ({ ...r, containers: JSON.parse(r.containers), config: cfg(r.config) })
+const toDep = ({ repo_file, ...r }: any): Deployment => { const base = cfg(r.config), repoFile: RepoFile | null = repo_file ? JSON.parse(repo_file) : null; return { ...r, containers: JSON.parse(r.containers), base, repoFile, config: { ...base, ...repoFile?.patch } } }
 
 export const projects = (): Project[] => all('SELECT * FROM projects ORDER BY created DESC').map(toProject)
 export const project = (id: string): Project | undefined => { const r = get('SELECT * FROM projects WHERE id=?', id); return r && toProject(r) }
@@ -106,6 +106,9 @@ export function insertDeployment(sid: string, config: Config, message: string, v
   run("INSERT INTO deployments(id,service_id,status,message,via,config,created) VALUES(?,?,'QUEUED',?,?,?,?)", id, sid, message, via, encrypt(JSON.stringify(config)), Date.now())
   return id
 }
+/** El último deploy que leyó el repositorio; los que reutilizan una imagen no lo vuelven a leer. */
+export const repoFile = (sid: string): RepoFile | null => { const r = get('SELECT repo_file FROM deployments WHERE service_id=? AND repo_file IS NOT NULL ORDER BY created DESC, rowid DESC LIMIT 1', sid) as any; return r ? JSON.parse(r.repo_file) : null }
+export const saveRepoFile = (id: string, f: RepoFile | null) => run('UPDATE deployments SET repo_file=? WHERE id=?', JSON.stringify(f), id)
 export function patchDeployment(id: string, p: Partial<Record<'status' | 'message' | 'sha' | 'author' | 'image' | 'error' | 'port' | 'finished', string | number | null>> & { containers?: string[] }) {
   for (const [k, v] of Object.entries(p)) run(`UPDATE deployments SET ${k}=? WHERE id=?`, Array.isArray(v) ? JSON.stringify(v) : v as P, id)
 }

@@ -25,6 +25,7 @@ export function ServiceSettings({ s, onClose, ...c }: Ctx & { s: ServiceView; on
   const list = (k: 'watch', v: string) => save({ [k]: v.split('\n').map(x => x.trim()).filter(Boolean) })
   const cmd = tok.data && `tar --exclude=node_modules --exclude=.git -czf - . | curl --fail-with-body -X POST -H "Authorization: Bearer ${tok.data.token}" -H "Content-Type: application/octet-stream" --data-binary @- ${location.origin}/api/upload/${s.id}`
   return <div className="body settings"><input className="input" placeholder="Filter Settings…" aria-label="Filter settings" value={filter} onChange={e => setFilter(e.target.value)} />
+    {s.repoFile && !!Object.keys(s.repoFile.set).length && <div className="rfile"><p><FileText size={16} />Your repository has a <code>{s.repoFile.name}</code>. These values come from it and replace the ones below:</p><dl>{Object.entries(s.repoFile.set).map(([k, v]) => <div key={k}><dt>{k}</dt><dd><code>{v || '(empty)'}</code></dd></div>)}</dl>{!!s.repoFile.ignored.length && <p className="dim">Not supported here: {s.repoFile.ignored.join(', ')}</p>}</div>}
     <div className="secs">
       <Sec icon={<Code size={16} />} title="Source">
         <Row q={q} t="Service name"><Field aria-label="Service name" value={s.name} onSave={v => void again(() => api(`/services/${s.id}`, 'PATCH', { name: v }))} /></Row>
