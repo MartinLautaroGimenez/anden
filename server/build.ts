@@ -21,7 +21,7 @@ function sh(cmd: string, args: string[], o: { cwd?: string; env?: Record<string,
 }
 
 /** El token viaja por variables de entorno: no aparece en la URL, en argv ni en los logs. */
-function gitEnv(repo: string): Record<string, string> {
+export function gitEnv(repo: string): Record<string, string> {
   const e: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: GIT_PROTOCOLS }
   const token = setting('github_token')
   if (token && repo.startsWith('https://github.com/')) Object.assign(e, {

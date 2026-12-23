@@ -1,43 +1,46 @@
-/** Proxy de entrada: un Caddy que se conecta a la red de cada entorno. */
+/** Proxy de entrada: un Traefik que se conecta a la red de cada entorno. Cambia las rutas sin cerrar los puertos, así un deploy no corta conexiones. */
+import crypto from 'node:crypto'
 import { ACME_EMAIL, HTTPS_PORT, HTTP_PORT, PREFIX, TLS } from './config.ts'
 import * as db from './db.ts'
-import { LABEL, connect, docker, edgeName, ensureNetwork, exec, hasImage, ignore, netName, pull, putFile } from './docker.ts'
+import { LABEL, connect, docker, edgeName, ensureNetwork, exec, hasImage, ignore, netName, pull, putFile, removeContainer } from './docker.ts'
 
-const IMAGE = 'caddy:2-alpine'
+const IMAGE = 'traefik:v3', PRIVATE = '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8'
 export const coreNet = `${PREFIX}-core`
 
-function caddyfile(): string {
-  const out = [`{
-  admin localhost:2019
-  servers {
-    trusted_proxies static private_ranges
+/** JSON es YAML válido. Los dominios ya vienen validados, así que no pueden escapar de la regla. */
+function routes(): Record<string, any> {
+  const routers: any = {}, services: any = {}
+  const add = (id: string, domains: string[], urls: string[]) => {
+    services[id] = { loadBalancer: { servers: urls.map(url => ({ url })) } }
+    const tls = TLS === 'auto' ? domains.filter(d => !d.endsWith('.localhost')) : [], rule = (d: string[]) => d.map(x => `Host(\`${x}\`)`).join(' || '), plain = domains.filter(d => !tls.includes(d))
+    if (plain.length) routers[id] = { entryPoints: ['web'], rule: rule(plain), service: id, middlewares: ['again'] }
+    if (tls.length) {
+      routers[`${id}-tls`] = { entryPoints: ['websecure'], rule: rule(tls), service: id, middlewares: ['again'], tls: { certResolver: 'le' } }
+      routers[`${id}-to-tls`] = { entryPoints: ['web'], rule: rule(tls), service: id, middlewares: ['https'] }
+    }
   }
-  ${TLS === 'off' ? 'auto_https off' : ''}
-  ${ACME_EMAIL && /^[^\s{}"]+@[^\s{}"]+$/.test(ACME_EMAIL) ? `email ${ACME_EMAIL}` : ''}
-}`]
   const panel = process.env.PANEL_DOMAIN, up = process.env.PANEL_UPSTREAM
-  const site = (d: string) => TLS === 'auto' && !d.endsWith('.localhost') ? d : `http://${d}`
-  if (panel && up) out.push(`${site(panel)} {\n  reverse_proxy ${up}\n}`)
+  if (panel && up) add('panel', [panel], [`http://${up}`])
   for (const s of db.allServices()) {
     const d = db.liveDeployment(s.id)
     if (!d?.containers.length || !d.port || !d.config.domains.length || d.status !== 'ACTIVE' || d.config.cron) continue
-    out.push(`${d.config.domains.map(site).join(', ')} {
-  reverse_proxy ${d.containers.map(c => `${c}:${d.port}`).join(' ')} {
-    lb_try_duration 5s
-    fail_duration 5s
+    add(s.id, d.config.domains, d.containers.map(c => `http://${c}:${d.port}`))
   }
-}`)
-  }
-  out.push(`http:// {\n  respond "There is nothing deployed at this domain." 404\n}`)
-  return out.join('\n\n')
+  const middlewares: any = { again: { retry: { attempts: 3, initialInterval: '100ms' } }, https: { redirectScheme: { scheme: 'https', permanent: true } } }
+  return { http: { ...(Object.keys(routers).length ? { routers, services } : {}), middlewares } }
 }
 
-let chain: Promise<unknown> = Promise.resolve()
+let chain: Promise<unknown> = Promise.resolve(), applied = ''
 export const reload = (): Promise<void> => {
   const p = chain.then(async () => {
-    await putFile(edgeName, '/etc/caddy', 'Caddyfile', caddyfile())
-    const r = await exec(edgeName, ['caddy', 'reload', '--config', '/etc/caddy/Caddyfile'])
-    if (r.code) throw new Error(`Proxy: ${r.err.trim().split('\n').pop()}`)
+    const cfg = routes(), mark = `v${crypto.createHash('sha256').update(JSON.stringify(cfg)).digest('hex').slice(0, 16)}`
+    if (mark === applied) return
+    // La marca permite confirmar que Traefik ya usa esta versión antes de apagar la anterior.
+    cfg.http.middlewares[mark] = cfg.http.middlewares.again
+    await putFile(edgeName, '/', 'next.yml', JSON.stringify(cfg))
+    const r = await exec(edgeName, ['sh', '-c', `mv /next.yml /dyn/routes.yml; for i in $(seq 100); do wget -qO /dev/null http://127.0.0.1:8080/api/http/middlewares/${mark}@file 2>/dev/null && exit 0; sleep 0.1; done; exit 1`])
+    if (r.code) throw new Error('The proxy did not accept the new routes')
+    applied = mark
   })
   chain = p.catch(() => {})
   return p
@@ -46,16 +49,25 @@ export const reload = (): Promise<void> => {
 export async function start() {
   await ensureNetwork(coreNet, 0)
   const c = docker.getContainer(edgeName)
-  const info = await c.inspect().catch(e => { ignore(404)(e); return null })
+  let info = await c.inspect().catch(e => { ignore(404)(e); return null })
+  if (info && info.Config.Image !== IMAGE) { await removeContainer(edgeName, 2); info = null }
   if (!info) {
     if (!await hasImage(IMAGE)) await pull(IMAGE, () => {})
     await docker.createContainer({
       name: edgeName, Image: IMAGE, Labels: { [LABEL]: '1' }, ExposedPorts: { '80/tcp': {}, '443/tcp': {} },
+      Cmd: [
+        '--entrypoints.web.address=:80', `--entrypoints.web.forwardedHeaders.trustedIPs=${PRIVATE}`, '--entrypoints.web.transport.respondingTimeouts.readTimeout=0',
+        // La API sólo escucha dentro del propio contenedor.
+        '--entrypoints.traefik.address=127.0.0.1:8080', '--api.insecure=true', '--api.dashboard=false',
+        '--providers.file.directory=/dyn', '--providers.providersThrottleDuration=100ms', '--log.level=WARN', '--global.checkNewVersion=false', '--global.sendAnonymousUsage=false',
+        ...(TLS === 'auto' ? ['--entrypoints.websecure.address=:443', '--entrypoints.websecure.transport.respondingTimeouts.readTimeout=0', '--certificatesresolvers.le.acme.storage=/data/acme.json', '--certificatesresolvers.le.acme.httpchallenge.entrypoint=web', ...(ACME_EMAIL ? [`--certificatesresolvers.le.acme.email=${ACME_EMAIL}`] : [])] : []),
+      ],
       HostConfig: {
         RestartPolicy: { Name: 'always' }, NetworkMode: coreNet, Binds: [`${PREFIX}-edge-data:/data`],
         PortBindings: { '80/tcp': [{ HostPort: String(HTTP_PORT) }], ...(TLS === 'auto' ? { '443/tcp': [{ HostPort: String(HTTPS_PORT) }] } : {}) },
       },
     })
+    await putFile(edgeName, '/', 'dyn/routes.yml', '{}')
   }
   if (!info?.State.Running) await c.start()
   for (const e of db.all('SELECT DISTINCT e.id, e.n FROM envs e JOIN services s ON s.env_id=e.id')) await joinEnv(e.id, e.n)

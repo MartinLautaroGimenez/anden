@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS metrics(service_id TEXT NOT NULL REFERENCES services(
 CREATE INDEX IF NOT EXISTS met ON metrics(service_id, ts);
 `)
 
+if (!(db.prepare('PRAGMA table_info(users)').all() as any[]).some(c => c.name === 'totp')) db.exec('ALTER TABLE users ADD COLUMN totp TEXT; ALTER TABLE users ADD COLUMN totp_step INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN codes TEXT')
+
 type P = string | number | null
 export const all = (sql: string, ...p: P[]) => db.prepare(sql).all(...p) as any[]
 export const get = (sql: string, ...p: P[]) => db.prepare(sql).get(...p) as any

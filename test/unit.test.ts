@@ -38,3 +38,7 @@ test('cron en UTC', () => {
 test('watch paths', () => {
   assert.ok(watchMatches(['/src/**'], ['src/a/b.ts'])); assert.ok(!watchMatches(['/src/**'], ['docs/x.md'])); assert.ok(!watchMatches(['/src/**', '!/src/**/*.md'], ['src/a.md']))
 })
+test('TOTP: vectores del RFC 6238', async () => {
+  const { code, verify } = await import('../server/totp.ts'), k = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+  assert.equal(code(k, 1), '287082'); assert.equal(code(k, Math.floor(1111111109 / 30)), '081804'); assert.equal(verify(k, '287082', 0, 59_000), 1); assert.equal(verify(k, '287082', 1, 59_000), null)
+})

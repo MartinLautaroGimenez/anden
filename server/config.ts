@@ -9,7 +9,7 @@ export const HOST = env.PANEL_HOST ?? '127.0.0.1'
 export const BASE_DOMAIN = env.BASE_DOMAIN ?? 'localhost'
 export const HTTP_PORT = Number(env.HTTP_PORT ?? 80)
 export const HTTPS_PORT = Number(env.HTTPS_PORT ?? 443)
-/** "off": el TLS lo termina Cloudflare. "auto": Caddy pide certificados a Let's Encrypt. */
+/** "off": el TLS lo termina Cloudflare. "auto": Traefik pide certificados a Let's Encrypt. */
 export const TLS = env.TLS === 'auto' ? 'auto' : 'off'
 export const ACME_EMAIL = env.ACME_EMAIL ?? ''
 /** Host que se muestra para los TCP proxy. */

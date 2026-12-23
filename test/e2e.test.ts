@@ -8,7 +8,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-e2e-')), repo = path.join(dir, 'hello'), PREFIX = 'andene2e', EDGE = 18080, PANEL = 14000
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-e2e-')), repo = path.join(dir, 'hello'), PREFIX = 'andene2e', EDGE = 18080, PANEL = 14000, TG = 14001, alerts: string[] = []
+const tg = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d); q.on('end', () => { alerts.push(JSON.parse(b).text); r.end('{}') }) }).listen(TG, '127.0.0.1')
+const inside = (sid: string, cmd: string) => execFileSync('docker', ['exec', execFileSync('docker', ['ps', '-q', '--filter', `label=${PREFIX}.service=${sid}`]).toString().trim().split('\n')[0], 'sh', '-c', cmd]).toString().trim()
+async function backup(sid: string) { const { id } = await api(`/services/${sid}/backups`, 'POST', {}); for (let i = 0; i < 160; i++) { const b = (await api(`/services/${sid}/backups`)).find((x: any) => x.id === id); if (b.status !== 'RUNNING') { assert.equal(b.status, 'DONE', b.error); return b } await sleep(250) } throw new Error('backup timeout') }
+const restore = (b: any, name: string) => api(`/backups/${b.id}/restore`, 'POST', { confirm: name })
 const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a])
 let srv: ChildProcess, out = '', cookie = ''
 async function api(p: string, method = 'GET', body?: unknown): Promise<any> {
@@ -27,7 +31,7 @@ before(async () => {
   fs.mkdirSync(repo); execFileSync('git', ['init', '-q', '-b', 'main', repo])
   fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'hello', scripts: { build: 'echo $MSG > built.txt', start: 'node index.js' } }))
   fs.writeFileSync(path.join(repo, 'index.js'), app('1')); git('add', '.'); git('commit', '-qm', 'first')
-  srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.ts'], { env: { ...process.env, DATA_DIR: path.join(dir, 'data'), ANDEN_PREFIX: PREFIX, PANEL_PORT: String(PANEL), HTTP_PORT: String(EDGE), SUBNET_BASE: '231', GIT_ALLOW_PROTOCOL: 'file:https', POLL_SECONDS: '3' } })
+  srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.ts'], { env: { ...process.env, DATA_DIR: path.join(dir, 'data'), ANDEN_PREFIX: PREFIX, PANEL_PORT: String(PANEL), HTTP_PORT: String(EDGE), SUBNET_BASE: '231', GIT_ALLOW_PROTOCOL: 'file:https', POLL_SECONDS: '3', TELEGRAM_API: `http://127.0.0.1:${TG}` } })
   srv.stdout!.on('data', d => out += d); srv.stderr!.on('data', d => { out += d; if (process.env.VERBOSE) process.stderr.write(d) })
   for (let i = 0; i < 100 && !out.includes('inicial'); i++) await sleep(200)
   const code = /inicial: (\w+)/.exec(out)?.[1]; assert.ok(code, out)
@@ -37,13 +41,13 @@ before(async () => {
 })
 after(async () => {
   for (const p of await api('/projects').catch(() => [])) await api(`/projects/${p.id}`, 'DELETE', { confirm: p.name }).catch(e => console.error(e))
-  srv?.kill(); execFileSync('docker', ['rm', '-fv', `${PREFIX}-edge`])
+  srv?.kill(); tg.close(); tg.closeAllConnections(); execFileSync('docker', ['rm', '-fv', `${PREFIX}-edge`])
   const left = execFileSync('docker', ['ps', '-aq', '--filter', `name=${PREFIX}-`]).toString() + execFileSync('docker', ['volume', 'ls', '-q', '--filter', `name=${PREFIX}-vol`]).toString()
   execFileSync('docker', ['network', 'rm', `${PREFIX}-core`]); execFileSync('docker', ['volume', 'rm', '-f', `${PREFIX}-edge-data`])
   fs.rmSync(dir, { recursive: true, force: true }); assert.equal(left, '', 'quedaron recursos sin borrar')
 })
 
-test('flujos en paralelo', { concurrency: 8 }, async t => {
+test('flujos en paralelo', { concurrency: 10 }, async t => {
   await Promise.all([
     t.test('repo + Postgres: deploy, sin corte, auto deploy, falla y rollback', async () => {
       const p = await api('/projects', 'POST', { create: { type: 'template', id: 'postgres' } }), [pg] = p.created
@@ -127,10 +131,49 @@ test('flujos en paralelo', { concurrency: 8 }, async t => {
       await api(`/services/${s}/sql`, 'POST', { query: "create table t(id int, x text); insert into t values (1, 'a\\tb')" })
       assert.deepEqual((await api(`/services/${s}/tables`)).map((x: any) => x.name), ['t']); assert.deepEqual((await api(`/services/${s}/rows?schema=main&table=t`)).rows, [['1', 'a\tb']])
       await assert.rejects(api(`/services/${s}/sql`, 'POST', { query: 'select nope' }), /nope/)
+      const b = await backup(s); await api(`/services/${s}/sql`, 'POST', { query: 'drop table t' }); await restore(b, 'MySQL')
+      assert.equal((await api(`/services/${s}/rows?schema=main&table=t`)).rows.length, 1)
     }),
     t.test('mongo', async () => {
       const p = await api('/projects', 'POST', { create: { type: 'template', id: 'mongo' }, deploy: true })
-      assert.equal((await done(p.created[0], p.deployed[0])).status, 'ACTIVE')
+      const [s] = p.created; assert.equal((await done(s, p.deployed[0])).status, 'ACTIVE')
+      const js = (e: string) => inside(s, `mongosh --quiet -u mongo -p "$MONGO_INITDB_ROOT_PASSWORD" --eval '${e}'`)
+      js('db.getSiblingDB("app").x.insertOne({a:7})'); const b = await backup(s); js('db.getSiblingDB("app").x.deleteMany({})'); await restore(b, 'MongoDB')
+      assert.equal(js('db.getSiblingDB("app").x.findOne().a'), '7')
+    }),
+    t.test('backups: Postgres y volumen, copia remota y clave de recuperación', async () => {
+      const p = await api('/projects', 'POST', { create: { type: 'bucket' } }), [bk] = p.created
+      await api(`/services/${bk}/tcp`, 'POST', { port: 8333 }); assert.equal((await done(bk, (await api(`/envs/${p.env}/deploy`, 'POST')).deployed[0])).status, 'ACTIVE')
+      const c = (await api(`/envs/${p.env}`)).services[0].config, remote = { endpoint: `http://127.0.0.1:${c.tcp.hostPort}`, region: 'us-east-1', bucket: c.vars.BUCKET, key: c.vars.AWS_ACCESS_KEY_ID, secret: c.vars.AWS_SECRET_ACCESS_KEY }
+      await assert.rejects(api('/system/backups', 'PUT', { s3: { ...remote, secret: 'mala' } }), /Storage/)
+      await api('/system/backups', 'PUT', { s3: remote }); assert.ok(!JSON.stringify(await api('/system')).includes(remote.secret), 'se filtró la clave')
+      const { created: [pg], deployed: [d] } = await api(`/envs/${p.env}/services`, 'POST', { create: { type: 'template', id: 'postgres' }, deploy: true }); assert.equal((await done(pg, d)).status, 'ACTIVE')
+      const q = (query: string) => api(`/services/${pg}/sql`, 'POST', { query })
+      await q("create table a(id int primary key); create table b(a int references a); insert into a values (1); insert into b values (1)")
+      const b = await backup(pg); assert.ok(b.remote)
+      fs.rmSync(path.join(dir, 'data/backups', `${b.id}.bak`)) // se recupera desde la copia remota
+      await q('drop table b; update a set id=99'); await assert.rejects(restore(b, 'otro'), /confirm/); await restore(b, 'Postgres')
+      assert.deepEqual((await q('select a.id from a join b on b.a=a.id')).rows, [['1']]); assert.ok((await api(`/services/${pg}/backups`)).some((x: any) => x.reason === 'Before restore'))
+      const { created: [w] } = await api(`/envs/${p.env}/services`, 'POST', { create: { type: 'image', image: 'nginx:alpine' } }); await api(`/services/${w}`, 'PATCH', { config: { volumes: [{ name: 'datos', mount: '/datos' }] } })
+      assert.equal((await done(w, (await api(`/services/${w}/deploy`, 'POST')).deployed[0])).status, 'ACTIVE')
+      inside(w, 'mkdir /datos/x; echo hola > /datos/x/.oculto; chown 101 /datos/x/.oculto'); const v = await backup(w); inside(w, 'rm -r /datos/x; echo nuevo > /datos/nuevo'); await restore(v, 'nginx')
+      assert.equal(inside(w, 'cat /datos/x/.oculto; stat -c %u /datos/x/.oculto; ls -A /datos'), 'hola\n101\nx')
+      // La copia del panel se abre con openssl, sin Andén
+      const enc = path.join(dir, 'panel.enc'); fs.writeFileSync(enc, Buffer.from(await (await fetch(`http://127.0.0.1:${PANEL}/api/system/panel-backup`, { headers: { cookie } })).arrayBuffer()))
+      const files = execFileSync('sh', ['-c', `openssl enc -d -aes-256-cbc -pbkdf2 -pass pass:$C -in ${enc} | tar -tz`], { env: { ...process.env, C: (await api('/system/recovery')).code } }).toString(); assert.match(files, /anden\.db\nsecret\.key/)
+      await api('/system/backups', 'PUT', { s3: null })
+    }),
+    t.test('alertas y 2FA', async () => {
+      await api('/system/alerts', 'PUT', { telegramToken: '123456:abcdefghijklmnopqrstuvwxyz', telegramChat: '42' }); assert.deepEqual((await api('/system/alerts/test', 'POST', {})).sent, ['Telegram'])
+      const p = await api('/projects', 'POST', { create: { type: 'image', image: 'nginx:alpine' } }), [s] = p.created
+      await api(`/services/${s}`, 'PATCH', { name: 'fragil', config: { start: 'sleep 9; exit 7', restart: 'no' } }); await done(s, (await api(`/envs/${p.env}/deploy`, 'POST')).deployed[0])
+      for (let i = 0; i < 120 && !alerts.some(a => /fragil is down/.test(a)); i++) await sleep(250)
+      assert.ok(alerts.some(a => /fragil is down[\s\S]*code 7/.test(a)), alerts.join('|')); assert.equal(alerts.filter(a => /is down/.test(a)).length, 1, 'alertas de más')
+      const { code } = await import('../server/totp.ts'), now = () => Math.floor(Date.now() / 30_000), login = (x: object) => fetch(`http://127.0.0.1:${PANEL}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'admin', password: 'una-clave-larga', ...x }) })
+      const { secret } = await api('/2fa/start', 'POST', { password: 'una-clave-larga' }), n = now(), { codes } = await api('/2fa/enable', 'POST', { code: code(secret, n) })
+      assert.equal((await (await login({})).json() as any).needCode, true); assert.equal((await login({ code: code(secret, n) })).status, 401, 'aceptó un código repetido'); assert.equal((await login({ code: code(secret, n + 1) })).status, 200)
+      assert.equal((await login({ code: codes[0] })).status, 200); assert.equal((await login({ code: codes[0] })).status, 401)
+      await api('/2fa/disable', 'POST', { password: 'una-clave-larga', code: codes[1] }); assert.equal((await login({})).status, 200)
     }),
     t.test('cron, consola y logs', async () => {
       const p = await api('/projects', 'POST', { create: { type: 'image', image: 'nginx:alpine' } }), [s] = p.created

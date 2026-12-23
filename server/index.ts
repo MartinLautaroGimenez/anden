@@ -12,6 +12,8 @@ import * as cfg from './config.ts'
 import * as db from './db.ts'
 import * as engine from './engine.ts'
 import { docker, exec, logs } from './docker.ts'
+import * as system from './system.ts'
+import * as totp from './totp.ts'
 import { uploadFile } from './build.ts'
 import { checkName, createFrom, freeTcpPort, takenDomains, templateViews } from './create.ts'
 import { Resolver, applyPatch, bad, diff, generatedDomain, isVarName, providedVars, randomName, references, renameRefs, slug } from './model.ts'
@@ -77,9 +79,44 @@ app.post('/api/login', async (r, rep) => {
   const u = typeof name === 'string' ? db.get('SELECT * FROM users WHERE name=?', name) : null
   const ref = u?.hash ?? `${'0'.repeat(32)}:${'0'.repeat(128)}`
   if (!same(await hash(String(password ?? '').slice(0, 200), Buffer.from(ref.split(':')[0], 'hex')), ref) || !u) { failed(r.ip); throw Object.assign(new Error('Wrong username or password'), { statusCode: 401 }) }
+  if (u.totp) {
+    const c = String((r.body as any).code ?? '').trim()
+    if (!c) return rep.code(401).send({ error: 'Enter the code from your authenticator app', needCode: true })
+    if (!useCode(u, c)) { failed(r.ip); return rep.code(401).send({ error: 'Wrong code', needCode: true }) }
+  }
   fails.delete(r.ip)
   return login(r, rep, u.id)
 })
+/** Acepta un código de la app (una sola vez) o uno de recuperación (que se consume). */
+function useCode(u: any, c: string): boolean {
+  const step = totp.verify(db.decrypt(u.totp), c, u.totp_step)
+  if (step) return db.run('UPDATE users SET totp_step=? WHERE id=? AND totp_step<?', step, u.id, step).changes === 1
+  const codes: string[] = JSON.parse(u.codes ?? '[]'), h = sha(c.toLowerCase().replace(/[^a-f0-9]/g, ''))
+  if (!codes.includes(h)) return false
+  db.run('UPDATE users SET codes=? WHERE id=?', JSON.stringify(codes.filter(x => x !== h)), u.id); return true
+}
+async function reauth(r: FastifyRequest) {
+  throttle(r.ip)
+  const u = db.get('SELECT * FROM users WHERE id=?', userOf(r)!.id), pw = String((r.body as any).password ?? '').slice(0, 200)
+  if (!same(await hash(pw, Buffer.from(u.hash.split(':')[0], 'hex')), u.hash)) { failed(r.ip); bad('Wrong password') }
+  return u
+}
+const pending = new Map<number, string>()
+app.get('/api/2fa', async r => { const u = db.get('SELECT totp, codes FROM users WHERE id=?', userOf(r)!.id); return { enabled: !!u.totp, codes: JSON.parse(u.codes ?? '[]').length } })
+app.post('/api/2fa/start', async r => { const u = await reauth(r); if (u.totp) bad('Two-factor authentication is already on'); const s = totp.newSecret(); pending.set(u.id, s); return { secret: s, uri: `otpauth://totp/${encodeURIComponent(`Andén:${u.name}`)}?secret=${s}&issuer=${encodeURIComponent('Andén')}` } })
+app.post('/api/2fa/enable', async r => {
+  const id = userOf(r)!.id, s = pending.get(id) ?? bad('Start again'), step = totp.verify(s, String((r.body as any).code ?? '')) ?? bad('Wrong code. Check the time on your phone.')
+  const codes = Array.from({ length: 8 }, () => crypto.randomBytes(5).toString('hex'))
+  db.run('UPDATE users SET totp=?, totp_step=?, codes=? WHERE id=?', db.encrypt(s), step, JSON.stringify(codes.map(sha)), id)
+  db.run('DELETE FROM sessions WHERE user_id=? AND token<>?', id, sha(cookie(r)!)); pending.delete(id); return { codes }
+})
+app.post('/api/2fa/disable', async r => { const u = await reauth(r); if (u.totp && !useCode(u, String((r.body as any).code ?? ''))) { failed(r.ip); bad('Wrong code') } db.run('UPDATE users SET totp=NULL, codes=NULL WHERE id=?', u.id); return { ok: true } })
+app.put('/api/password', async r => {
+  const u = await reauth(r), n = (r.body as any).next
+  if (typeof n !== 'string' || n.length < 10 || n.length > 200) bad('Use a password of at least 10 characters')
+  db.run('UPDATE users SET hash=? WHERE id=?', await hash(n), u.id); db.run('DELETE FROM sessions WHERE user_id=? AND token<>?', u.id, sha(cookie(r)!)); return { ok: true }
+})
+system.routes(app)
 app.post('/api/logout', async (r, rep) => { db.run('DELETE FROM sessions WHERE token=?', sha(cookie(r)!)); rep.header('Set-Cookie', 'anden=; Path=/; Max-Age=0'); return { ok: true } })
 
 /* ---------- Proyectos y entornos ---------- */
@@ -361,6 +398,7 @@ if (fs.existsSync(dist)) {
 }
 await docker.ping().catch(() => { console.error('No se pudo conectar con Docker. ¿Está corriendo y tenés permisos sobre /var/run/docker.sock?'); process.exit(1) })
 await engine.start()
+system.startJobs()
 await app.listen({ port: cfg.PORT, host: cfg.HOST })
 console.log(`Andén escuchando en http://${cfg.HOST}:${cfg.PORT}`)
 if (!hasUser()) console.log(`Código de configuración inicial: ${setupCode}`)

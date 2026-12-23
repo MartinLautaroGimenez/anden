@@ -6,6 +6,7 @@ import { act, api, go, usePoll, type Ctx, type EnvView, type ServerInfo, type Se
 import { Btn, Confirm, Field, Icon, Modal } from './ui.tsx'
 import { Palette } from './Palette.tsx'
 import { Console, Credentials, Data, Deployments, Files, Metrics, MetricsGrid, RangeMenu, VarEditor, Variables, patch } from './Tabs.tsx'
+import { Backups } from './Server.tsx'
 import { ServiceSettings } from './Settings.tsx'
 const Editor = lazy(() => import('./Editor.tsx'))
 
@@ -47,10 +48,10 @@ function Code({ s, ...c }: Ctx & { s: ServiceView }) {
   return <div className="fn"><Suspense fallback={<p className="dim pad">Loading editor…</p>}><Editor value={code} onChange={set} /></Suspense><footer><Btn disabled={code === saved} onClick={() => void patch(c, s.id, { source: { type: 'function', code } })}>Save</Btn><Btn kind="primary" onClick={deploy}><Play size={15} />Deploy Service</Btn></footer></div>
 }
 function Panel({ s, tab, setTab, onClose, ...c }: Ctx & { s: ServiceView; tab: string; setTab: (t: string) => void; onClose: () => void }) {
-  const tabs = s.kind === 'bucket' ? ['Files', 'Credentials', 'Deployments', 'Variables', 'Metrics', 'Settings'] : s.kind === 'function' ? ['Source', 'Deployments', 'Variables', 'Metrics', 'Console', 'Settings'] : [...(s.kind === 'database' && ['postgres', 'mysql'].includes(s.icon) ? ['Data'] : []), 'Deployments', 'Variables', 'Metrics', 'Console', 'Settings']
+  const tabs = s.kind === 'bucket' ? ['Files', 'Credentials', 'Deployments', 'Backups', 'Variables', 'Metrics', 'Settings'] : s.kind === 'function' ? ['Source', 'Deployments', 'Variables', 'Metrics', 'Console', 'Settings'] : [...(s.kind === 'database' && ['postgres', 'mysql'].includes(s.icon) ? ['Data'] : []), 'Deployments', ...(s.config.volumes.length ? ['Backups'] : []), 'Variables', 'Metrics', 'Console', 'Settings']
   const def = s.kind === 'bucket' && s.isNew ? 'Settings' : s.kind === 'function' && s.isNew ? 'Source' : 'Deployments', t = tabs.includes(tab) ? tab : def, p = { ...c, s }
   useEffect(() => { const f = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]') && !(e.target as HTMLElement).closest('.term,.cm-editor,input,textarea')) onClose() }; window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f) }, [onClose])
-  const V = { Deployments, Variables, Metrics, Console, Data, Files, Credentials, Source: Code }[t]
+  const V = { Backups, Deployments, Variables, Metrics, Console, Data, Files, Credentials, Source: Code }[t]
   return <aside className="panel" aria-label={s.name}><header><Icon name={s.icon} size={34} mono={s.icon === 'github'} /><h1>{s.name}</h1><Btn kind="icon" aria-label="Close panel" onClick={onClose}><X size={20} /></Btn></header><nav className="tabs" role="tablist">{tabs.map(x => <button type="button" role="tab" aria-selected={x === t} key={x} onClick={() => setTab(x)}>{x}</button>)}</nav><div className="scroll" role="tabpanel" key={s.id + t}>{t === 'Settings' ? <ServiceSettings {...p} onClose={onClose} /> : V && <V {...p} />}</div></aside>
 }
 

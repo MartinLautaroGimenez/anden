@@ -18,7 +18,21 @@ En el túnel agregá dos *public hostnames*, ambos hacia `http://anden-edge:80`:
 
 El panel controla Docker: quien entra es administrador del servidor. Usá una VM dedicada, una contraseña fuerte y, si lo publicás, poné Cloudflare Access delante (dejando libre `/webhooks/github` y `/api/upload/*`). Está pensado para código propio: los contenedores no son un aislamiento suficiente para código de desconocidos.
 
-Hacé backup del volumen `anden_data` (incluye la clave de cifrado) y de los volúmenes `anden-vol-*`.
+Activá la verificación en dos pasos en *Server Settings → Security*.
+
+## Backups
+
+Las bases de datos y los volúmenes se copian una vez por día. En *Server Settings → Backups* se elige la hora, cuántos conservar y un destino externo compatible con S3 (Cloudflare R2, Backblaze B2, AWS). Sin destino externo, las copias quedan sólo en el servidor. Cada servicio tiene una pestaña *Backups* para copiar, descargar y restaurar; antes de restaurar se guarda el estado actual.
+
+La configuración del panel también se copia, cifrada. Guardá el código de recuperación fuera del servidor. Para abrirla sin Andén:
+
+`openssl enc -d -aes-256-cbc -pbkdf2 -in anden-panel.tar.gz.enc -pass pass:CODIGO | tar -xz`
+
+Los archivos resultantes (`anden.db` y `secret.key`) van en el volumen `anden_data`, con el panel detenido.
+
+## Actualizaciones
+
+Instalá con `git clone`: Andén avisa cuando hay una versión nueva y se actualiza desde *Server Settings → Updates*, a mano o automáticamente. Las apps siguen funcionando durante el proceso. Si la versión nueva no compila o no arranca, vuelve la anterior. A mano: `git pull && docker compose up -d --build`. Con actualización automática, quien pueda escribir en la rama del repositorio controla el servidor.
 
 ## Templates
 

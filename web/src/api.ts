@@ -4,7 +4,7 @@ import type { EnvView } from '../../server/types.ts'
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
   const j = await r.json().catch(() => ({ error: `Error ${r.status}` }))
-  if (!r.ok) { if (r.status === 401 && path !== '/login') window.dispatchEvent(new Event('signed-out')); throw new Error(j.error ?? `Error ${r.status}`) }
+  if (!r.ok) { if (r.status === 401 && path !== '/login') window.dispatchEvent(new Event('signed-out')); throw Object.assign(new Error(j.error ?? `Error ${r.status}`), { needCode: !!j.needCode }) }
   return j
 }
 /* Avisos */

@@ -6,6 +6,8 @@ import { DATA, FUNCTION_IMAGE, POLL_SECONDS } from './config.ts'
 import * as db from './db.ts'
 import { LABEL, docker, exec, hasImage, ignore, imgName, logs, netName, pull, putFile, removeContainer, volName } from './docker.ts'
 import * as edge from './edge.ts'
+import { notify } from './alerts.ts'
+import { forget, isBusy } from './backups.ts'
 import { build, clone, remoteHead, unpack, watchMatches } from './build.ts'
 import { Resolver, cronMatches, deployOrder, needsBuild, references, slug } from './model.ts'
 import type { Config, Deployment, Env, Service } from './types.ts'
@@ -38,6 +40,7 @@ export function enqueue(s: Service, o: { message: string; via: string; config?: 
   void p.finally(() => { active.delete(id); if (chains.get(s.id) === p) chains.delete(s.id) })
   return id
 }
+export const busy = () => active.size > 0
 export const wait = (id: string) => active.get(id) ?? Promise.resolve()
 
 export function deployEnv(envId: string, only?: string[]): string[] {
@@ -179,6 +182,8 @@ async function execute(id: string) {
       db.patchDeployment(id, { finished: Date.now() })
       for (const o of old) db.patchDeployment(o.id, { status: 'REMOVED', containers: [] })
     })
+    // Margen para que terminen los pedidos que ya estaban en la versión anterior.
+    if (old.length && !exclusive && c.domains.length) await sleep(2000)
     for (const o of old) await retire(o)
     step('Deployment successful')
     await pruneImages(s.id)
@@ -187,6 +192,7 @@ async function execute(id: string) {
     const m = String(err?.message ?? err).slice(0, 1000)
     log(`\x1b[31m${m}\x1b[0m\n`)
     db.patchDeployment(id, { status: 'FAILED', error: m, finished: Date.now() })
+    notify(`Deploy failed: ${s.name}`, `${p.name} / ${e.name}\n${m}`)
   } finally { file.end(); events.emit(`end:${id}`) }
 }
 
@@ -255,6 +261,7 @@ export async function destroyService(s: Service) {
   for (const c of await docker.listContainers({ all: true, filters: { label: [`${PREFIX}.service=${s.id}`] } })) await removeContainer(c.Id, 10)
   const vols = await docker.listVolumes({ filters: { name: [volName(s.id, '')] } })
   for (const v of vols.Volumes ?? []) if (v.Name.startsWith(volName(s.id, ''))) await docker.getVolume(v.Name).remove().catch(ignore(404))
+  forget(s.id)
   db.run('DELETE FROM services WHERE id=?', s.id)
   await pruneImages(s.id)
   for (const d of list) for (const f of [buildLog(d.id), oldLog(d.id)]) fs.rmSync(f, { force: true })
@@ -316,9 +323,12 @@ async function sample() {
       const dt = (now.t - p.t) / 1000
       cpu += (now.cpu - p.cpu) / 1e9 / dt; rx += (now.rx - p.rx) / dt; tx += (now.tx - p.tx) / dt
     }
-    if (!d!.config.cron && db.deployment(d!.id)?.status === d!.status) {
+    // Durante un deploy o una restauración los contenedores se detienen a propósito.
+    if (!d!.config.cron && !chains.has(s.id) && !isBusy(s.id) && db.deployment(d!.id)?.status === d!.status) {
       const st = running ? 'ACTIVE' : code === 0 ? 'COMPLETED' : 'CRASHED'
-      if (st !== d!.status) { db.patchDeployment(d!.id, { status: st }); changed = true }
+      if (st !== d!.status) { db.patchDeployment(d!.id, { status: st }); changed = true
+        if (st === 'CRASHED') notify(`${s.name} is down`, `The container stopped with code ${code}.`)
+        else if (d!.status === 'CRASHED' && st === 'ACTIVE') notify(`${s.name} is back online`, 'The container is running again.') }
     }
     const disk = s.config.volumes.length ? s.config.volumes.reduce((a, v) => a + (disks.get(volName(s.id, v.name)) ?? 0), 0) : null
     if (running && !first && db.service(s.id)) db.run('INSERT INTO metrics VALUES(?,?,?,?,?,?,?)', s.id, Date.now(), cpu, mem, rx, tx, disk)
@@ -338,7 +348,7 @@ async function cronTick(now: Date) {
     if (!(await c.inspect()).State.Running) await c.start().catch(e => console.warn('cron', s.name, e.message))
   }
 }
-function every(ms: number, fn: () => Promise<void>) {
+export function every(ms: number, fn: () => Promise<void>) {
   let busy = false
   setInterval(async () => { if (busy) return; busy = true; try { await fn() } catch (e) { console.warn(fn.name, (e as Error).message) } finally { busy = false } }, ms)
 }
