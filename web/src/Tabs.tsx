@@ -3,7 +3,7 @@ import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { Braces, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock, Copy as CopyIcon, CornerDownRight, Eye, EyeOff, File as FileIcon, Folder, Globe, KeyRound, LoaderCircle, Maximize2, Play, Plug, Plus, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
-import { act, ago, api, askClaude, bytes, copy, record, usePoll, ws, type Config, type Ctx, type Deployment, type MetricPoint, type ServiceView } from './api.ts'
+import { act, ago, api, askClaude, bytes, copy, record, shellCommand, usePoll, ws, type Config, type Ctx, type Deployment, type MetricPoint, type ServiceView } from './api.ts'
 import { FsDrawer } from './Database.tsx'
 import { Avatar, Btn, CopyBtn, Icon, Item, Menu, Modal } from './ui.tsx'
 
@@ -137,7 +137,7 @@ export function Console({ s, server }: P) {
     t.onData(d => k.readyState === 1 && k.send(JSON.stringify({ d }))); const o = new ResizeObserver(size); o.observe(ref.current!)
     return () => { o.disconnect(); k.onclose = null; k.close(); t.dispose() }
   }, [s.id, n])
-  return <div className="console" ref={wrap}><div className="con-bar"><code className="dim">{s.latest?.id.slice(0, 8)}</code><span className="right" />{st === 'Desconectado' && <Btn onClick={() => setN(n + 1)}>Reconectar</Btn>}<button type="button" title="Para pegar en la terminal de tu servidor" onClick={() => void copy(`docker exec -it $(docker ps -q -f label=${server.prefix}.service=${s.id} | head -n1) sh`)}><CopyIcon size=".8125rem" />Copiar comando</button><button type="button" onClick={() => void wrap.current?.requestFullscreen()}><Maximize2 size=".8125rem" />Pantalla completa</button><span className={`dot ${st === 'Conectado' ? 'ok' : st === 'Desconectado' ? 'bad' : 'warn'}`} />{st}</div><div className="term" ref={ref} />{s.status === 'ACTIVE' && <FsDrawer s={s} />}</div>
+  return <div className="console" ref={wrap}><div className="con-bar"><code className="dim">{s.latest?.id.slice(0, 8)}</code><span className="right" />{st === 'Desconectado' && <Btn onClick={() => setN(n + 1)}>Reconectar</Btn>}<button type="button" title="Para pegar en la terminal de tu servidor" onClick={() => void copy(shellCommand(server.prefix, s.id))}><CopyIcon size=".8125rem" />Copiar comando</button><button type="button" onClick={() => void wrap.current?.requestFullscreen()}><Maximize2 size=".8125rem" />Pantalla completa</button><span className={`dot ${st === 'Conectado' ? 'ok' : st === 'Desconectado' ? 'bad' : 'warn'}`} />{st}</div><div className="term" ref={ref} />{s.status === 'ACTIVE' && <FsDrawer s={s} />}</div>
 }
 
 /* ---------- Datos ---------- */

@@ -2,9 +2,10 @@ import { Data, EnvLogs, LogsTab, Overview, Sandboxes } from './Database.tsx'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Background, BackgroundVariant, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Box as Box_, ChartNoAxesColumn, Grip, HardDrive, Maximize, Minus, Network, Plus, Play, Redo2, Settings, Undo2, X } from 'lucide-react'
-import { act, api, clearHistory, go, record, travel, useHistory, usePoll, type Ctx, type EnvView, type ServerInfo, type ServiceView } from './api.ts'
+import { Box as Box_, Braces, ChartNoAxesColumn, Clipboard, Grip, Group, Power, RefreshCw, RotateCcw, SlidersHorizontal, Terminal, Trash2, Zap, HardDrive, Maximize, Minus, Network, Plus, Play, Redo2, Settings, Undo2, X } from 'lucide-react'
+import { act, api, clearHistory, copy, shellCommand, go, record, travel, useHistory, usePoll, type Ctx, type EnvView, type ServerInfo, type ServiceView } from './api.ts'
 import { Btn, Confirm, Field, Icon, Modal, Toggle } from './ui.tsx'
+import { ContextMenu, type Entry } from './ContextMenu.tsx'
 import { Palette } from './Palette.tsx'
 import { Console, Credentials, Deployments, Files, Metrics, MetricsGrid, RangeMenu, VarEditor, Variables, patch } from './Tabs.tsx'
 import { Backups } from './Server.tsx'
@@ -31,7 +32,7 @@ function boxes(env: EnvView, old: (SNode | GNode)[], rename: (n: string | null, 
     return { id, type: 'box', zIndex: -1, selectable: false, focusable: false, position: o?.dragging ? o.position : { x, y }, width: Math.max(...m.map(s => s.x)) + 312 - x, height: Math.max(...m.map(s => s.y + h(s))) + 24 - y, data: { name, ids: m.map(s => s.id), rename } }
   })
 }
-function Canvas({ env, reload, sel, open, onAdd }: Ctx & { sel: string | null; open: (id: string | null) => void; onAdd: () => void }) {
+function Canvas({ env, reload, server, sel, open, onAdd }: Ctx & { sel: string | null; open: (id: string | null, tab?: string) => void; onAdd: () => void }) {
   const flow = useReactFlow(), [nodes, setNodes, onNodes] = useNodesState<SNode | GNode>([]), hist = useHistory(), drag = useRef<{ x: number; y: number; at: Map<string, { x: number; y: number }> } | null>(null)
   const group = useCallback((old: string | null, ids: string[], v: string | null) => act(async () => { const set = async (g: string | null) => { for (const id of ids) await api(`/services/${id}`, 'PATCH', { group: g }) }; await set(v); record({ undo: () => set(old), redo: () => set(v) }); await reload() }), [reload])
   const move = (list: { id: string; x: number; y: number }[]) => act(async () => { const was = list.map(l => { const s = env.services.find(x => x.id === l.id)!; return { id: l.id, x: s.x, y: s.y } }), set = async (l: typeof list) => { for (const { id, x, y } of l) await api(`/services/${id}`, 'PATCH', { x: Math.round(x), y: Math.round(y) }) }; if (!list.some((l, i) => l.x !== was[i].x || l.y !== was[i].y)) return; await set(list); record({ undo: () => set(was), redo: () => set(list) }); await reload() })
@@ -52,9 +53,38 @@ function Canvas({ env, reload, sel, open, onAdd }: Ctx & { sel: string | null; o
     for (const s of env.services) { const y = lv(s.id), x = col[y] = (col[y] ?? -1) + 1; list.push({ id: s.id, x: x * 340, y: y * 250 }) }
     await move(list); setTimeout(() => void flow.fitView({ maxZoom: 1, padding: 0.25, duration: 200 }), 60)
   })
-  return <><ReactFlow nodes={nodes} edges={edges} nodeTypes={types} onNodesChange={onNodes} onNodeClick={(e, x) => { if (x.type === 'service' && !e.shiftKey) open(x.id) }} onPaneClick={() => open(null)} onNodeDragStart={(_, n) => { drag.current = n.type === 'box' ? { ...n.position, at: new Map(nodes.filter(x => (n as GNode).data.ids.includes(x.id)).map(x => [x.id, x.position])) } : null }}
+  const [ctx, setCtx] = useState<{ x: number; y: number; items: Entry[] } | null>(null), [del, setDel] = useState<ServiceView | null>(null), shut = useCallback(() => setCtx(null), [])
+  const newGroup = (old: string | null, ids: string[]) => { const v = prompt('Nombre del grupo')?.trim(); if (v) void group(old, ids, v.slice(0, 60)) }
+  const serviceMenu = (s: ServiceView): Entry[] => {
+    const I = '1rem', ids = picked.length > 1 && picked.includes(s.id) ? picked : [s.id], groups = [...new Set(env.services.flatMap(x => x.grp ?? []))].filter(g => ids.length > 1 || g !== s.grp), id = s.latest?.id, db = s.kind === 'database', c = { env, reload, server }
+    const setGroup = (v: string | null) => act(async () => { const was = ids.map(i => [i, env.services.find(x => x.id === i)?.grp ?? null] as const), put = async (l: readonly (readonly [string, string | null])[]) => { for (const [i, g] of l) await api(`/services/${i}`, 'PATCH', { group: g }) }, now = ids.map(i => [i, v] as const); await put(now); record({ undo: () => put(was), redo: () => put(now) }); await reload() })
+    const dep = (a: string, m: string) => act(async () => { await api(`/deployments/${id}/${a}`, 'POST', {}); await reload() }, m)
+    return [
+      { icon: <Group size={I} />, label: ids.length > 1 ? `Agrupar ${ids.length} servicios` : 'Grupo', sub: [...groups.map(g => ({ label: g, run: () => void setGroup(g) })), ...(groups.length ? [null] : []), { icon: <Plus size={I} />, label: 'Grupo nuevo', run: () => { const v = prompt('Nombre del grupo')?.trim(); if (v) void setGroup(v.slice(0, 60)) } }, ...(s.grp ? [{ icon: <X size={I} />, label: `Sacar de ${s.grp}`, run: () => void setGroup(null) }] : [])] },
+      { icon: <Terminal size={I} />, label: 'Copiar comando de consola', off: !s.live, run: () => void copy(shellCommand(server.prefix, s.id)) },
+      { icon: <HardDrive size={I} />, label: 'Agregar volumen', off: s.config.replicas > 1, run: () => { const m = prompt('¿En qué carpeta del contenedor querés guardar los archivos?', '/data')?.trim(); if (!m) return; let n = `${s.slug}-volume`, i = 2; while (s.config.volumes.some(v => v.name === n)) n = `${s.slug}-volume-${i++}`; void patch(c, s.id, { volumes: [...s.config.volumes, { name: n, mount: m }] }) } },
+      { icon: <SlidersHorizontal size={I} />, label: 'Acciones', sub: [
+        { icon: <RefreshCw size={I} />, label: 'Desplegar', run: () => { if (!db || s.isNew || confirm(`¿Volver a desplegar ${s.name}? Sus conexiones se cortan unos segundos.`)) void act(async () => { await api(`/services/${s.id}/deploy`, 'POST'); await reload() }, 'Desplegando') } },
+        { icon: <RotateCcw size={I} />, label: 'Reiniciar', off: s.status !== 'ACTIVE', run: () => { if (!db || confirm(`¿Reiniciar ${s.name}? Sus conexiones se cortan unos segundos.`)) void dep('restart', 'Reiniciado') } },
+        { icon: <Power size={I} />, label: 'Detener', off: s.status !== 'ACTIVE', run: () => { if (confirm(`¿Detener ${s.name}? Deja de funcionar hasta que lo vuelvas a desplegar. Los datos se conservan.`)) void dep('remove', 'Detenido') } }] },
+      null,
+      { icon: <Zap size={I} />, label: 'Último deploy', run: () => open(s.id, db ? 'Overview' : 'Deployments') },
+      { icon: <Braces size={I} />, label: 'Ver variables', run: () => open(s.id, 'Variables') },
+      { icon: <ChartNoAxesColumn size={I} />, label: 'Ver métricas', run: () => open(s.id, 'Metrics') },
+      { icon: <Settings size={I} />, label: 'Ver ajustes', run: () => open(s.id, 'Settings') },
+      null,
+      { icon: <Clipboard size={I} />, label: 'Duplicar', run: () => void act(async () => { const r = await api(`/services/${s.id}/duplicate`, 'POST', {}); await reload(); open(r.id, 'Settings') }, s.config.volumes.length ? 'Duplicado, con el volumen vacío' : 'Duplicado') },
+      null,
+      { icon: <Trash2 size={I} />, label: 'Borrar servicio', danger: true, run: () => setDel(s) }]
+  }
+  const show = (e: { preventDefault(): void; clientX?: number; clientY?: number; target?: EventTarget | null }, items: Entry[]) => { e.preventDefault(); let x = e.clientX ?? 0, y = e.clientY ?? 0; if (!x && !y) { const r = (e.target as HTMLElement).getBoundingClientRect(); x = r.left + 40; y = r.top + 40 } setCtx({ x, y, items }) }
+  return <><ReactFlow onNodeContextMenu={(e, n) => { const s = env.services.find(x => x.id === n.id); show(e, s ? serviceMenu(s) : [{ icon: <Group size="1rem" />, label: 'Renombrar grupo', run: () => { const g = (n as GNode).data; newGroup(g.name, g.ids) } }, { icon: <X size="1rem" />, label: 'Desagrupar', run: () => { const g = (n as GNode).data; void group(g.name, g.ids, null) } }]) }}
+    onPaneContextMenu={e => show(e as React.MouseEvent, [{ icon: <Plus size="1rem" />, label: 'Crear un servicio', run: onAdd }, null, { icon: <Grip size="1rem" />, label: 'Ordenar', off: !n, run: () => void tidy() }, { icon: <Maximize size="1rem" />, label: 'Ver todo', off: !n, run: () => void flow.fitView({ maxZoom: 1, padding: 0.25 }) }, null, { icon: <Undo2 size="1rem" />, label: 'Deshacer', off: !hist.back.length, run: () => void travel('undo', reload) }, { icon: <Redo2 size="1rem" />, label: 'Rehacer', off: !hist.fwd.length, run: () => void travel('redo', reload) }])}
+    onMoveStart={e => { if (e) shut() }} nodes={nodes} edges={edges} nodeTypes={types} onNodesChange={onNodes} onNodeClick={(e, x) => { if (x.type === 'service' && !e.shiftKey) open(x.id) }} onPaneClick={() => open(null)} onNodeDragStart={(_, n) => { drag.current = n.type === 'box' ? { ...n.position, at: new Map(nodes.filter(x => (n as GNode).data.ids.includes(x.id)).map(x => [x.id, x.position])) } : null }}
     onNodeDrag={(_, n) => { const d = drag.current; if (d) setNodes(l => l.map(x => { const p = d.at.get(x.id); return p ? { ...x, position: { x: p.x + n.position.x - d.x, y: p.y + n.position.y - d.y } } : x })) }}
     onNodeDragStop={(_, n, all) => { const d = drag.current; drag.current = null; void move(d ? [...d.at].map(([id, p]) => ({ id, x: p.x + n.position.x - d.x, y: p.y + n.position.y - d.y })) : all.filter(x => x.type === 'service').map(x => ({ id: x.id, x: x.position.x, y: x.position.y }))) }} onKeyDown={e => { if (e.key === 'Enter') { const id = (e.target as HTMLElement).closest('[data-id]')?.getAttribute('data-id'); if (id) open(id) } }} deleteKeyCode={null} minZoom={0.3} maxZoom={1.5} snapToGrid snapGrid={[20, 20]} forceColorMode="dark" proOptions={{ hideAttribution: true }} ariaLabelConfig={{ 'node.a11yDescription.default': 'Enter abre el servicio.', 'node.a11yDescription.keyboardDisabled': 'Enter abre el servicio.', 'edge.a11yDescription.default': 'Conexión entre servicios.' }}><Background variant={BackgroundVariant.Dots} gap={24} size={1.6} color="#2f2b40" /></ReactFlow>
+    {ctx && <ContextMenu {...ctx} onClose={shut} />}
+    {del && <Confirm title="Borrar servicio" text={`${del.name} y todos los datos de sus volúmenes se van a borrar para siempre.`} word={del.name} action="Borrar servicio" onClose={() => setDel(null)} onOk={async () => { const r = await act(() => api(`/services/${del.id}`, 'DELETE', { confirm: del.name }), 'Servicio borrado'); if (r) { if (sel === del.id) open(null); setDel(null); await reload() } }} />}
     {!n && <div className="canvas-empty"><p>Este entorno está vacío</p><Btn kind="primary" onClick={onAdd}><Plus size="1rem" />Crear un servicio</Btn></div>}
     {picked.length > 1 && !sel && <div className="sel-bar"><span>{picked.length} elegidos</span><Btn onClick={() => { const v = prompt('Nombre del grupo')?.trim(); if (v) void group(null, picked, v.slice(0, 60)) }}>Agrupar</Btn></div>}
     <div className="ctl"><div><button type="button" title="Ordenar" aria-label="Ordenar" onClick={tidy}><Grip size=".9375rem" /></button></div><div><button type="button" title="Acercar" aria-label="Acercar" onClick={() => void flow.zoomIn()}><Plus size=".9375rem" /></button><button type="button" title="Alejar" aria-label="Alejar" onClick={() => void flow.zoomOut()}><Minus size=".9375rem" /></button><button type="button" title="Ver todo" aria-label="Ver todo" onClick={() => void flow.fitView({ maxZoom: 1, padding: 0.25 })}><Maximize size=".875rem" /></button></div><div><button type="button" title="Deshacer (Ctrl+Z)" aria-label="Deshacer" disabled={!hist.back.length} onClick={() => void travel('undo', reload)}><Undo2 size=".9375rem" /></button><button type="button" title="Rehacer (Ctrl+Shift+Z)" aria-label="Rehacer" disabled={!hist.fwd.length} onClick={() => void travel('redo', reload)}><Redo2 size=".9375rem" /></button></div></div></>
@@ -89,7 +119,7 @@ function Observability({ open, ...c }: Ctx & { open: (id: string) => void }) { c
 export function Project({ p, envId, view, server, refresh }: { p: ProjectInfo; envId: string; view: string; server: ServerInfo; refresh: () => Promise<void> }) {
   const { data, error, reload } = usePoll<EnvView>(`/envs/${envId}`, 2000), base = `/project/${p.id}/${envId}`, sel = view.startsWith('service/') ? view.split('/')[1] : null, tab = view.split('/')[2] ?? ''
   const [add, setAdd] = useState(false), [details, setDetails] = useState(false)
-  const open = useCallback((id: string | null) => go(id ? `${base}/service/${id}` : base), [base])
+  const open = useCallback((id: string | null, t?: string) => go(id ? `${base}/service/${id}${t ? `/${t}` : ''}` : base), [base])
   const deploy = useCallback(() => act(async () => { await api(`/envs/${envId}/deploy`, 'POST'); setDetails(false); await reload() }, 'Desplegando los cambios'), [envId, reload])
   const changes = data?.changes.length ?? 0
   useEffect(() => clearHistory, [envId])

@@ -54,4 +54,6 @@ export const ws = (p: string) => new WebSocket(`${location.protocol === 'https:'
 export const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); for (const [n, u] of [[86400, 'día'], [3600, 'hora'], [60, 'minuto']] as const) if (s >= n) { const x = Math.floor(s / n); return `hace ${x} ${u}${x > 1 ? 's' : ''}` } return 'recién' }
 export const bytes = (n: number, d = 1) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++ } return `${n >= 100 || !i ? Math.round(n) : +n.toFixed(d)} ${u[i]}` }
 export const copy = (t: string) => act(() => navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(new Error('Para copiar hace falta HTTPS')), 'Copiado')
+/** Abre una consola del servicio desde la terminal del servidor. */
+export const shellCommand = (prefix: string, id: string) => `docker exec -it $(docker ps -q -f label=${prefix}.service=${id} | head -n1) sh`
 export type { ServiceView, EnvView, TemplateView, MetricPoint, Deployment, Config } from '../../server/types.ts'

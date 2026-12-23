@@ -27,7 +27,7 @@ import * as sleeper from './sleep.ts'
 import * as tools from './tools.ts'
 import * as totp from './totp.ts'
 import { uploadFile } from './build.ts'
-import { checkName, copyEnv, createFrom, freeTcpPort, takenDomains, templateViews } from './create.ts'
+import { checkName, copyEnv, createFrom, duplicate, freeTcpPort, takenDomains, templateViews } from './create.ts'
 import { Resolver, applyPatch, bad, diff, generatedDomain, isVarName, providedVars, randomName, references, renameRefs, slug } from './model.ts'
 import type { EnvView, Service, ServiceView } from './types.ts'
 
@@ -225,6 +225,7 @@ app.patch('/api/services/:id', async r => {
   return { ok: true }
 })
 app.delete('/api/services/:id', async r => { const s = svc(r); if ((r.body as any)?.confirm !== s.name) bad('Escribí el nombre del servicio para confirmar'); await engine.destroyService(s); return { ok: true } })
+app.post('/api/services/:id/duplicate', async r => ({ id: duplicate(svc(r)) }))
 app.post('/api/services/:id/domain', async r => {
   const s = svc(r), d = generatedDomain(s.name, db.env(s.env_id)!.name, takenDomains())
   db.saveConfig(s.id, { ...s.config, domains: [...s.config.domains, d] }); return { domain: d }

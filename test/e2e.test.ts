@@ -51,6 +51,11 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
       const ssl = (m: string) => inside(pg, `PGPASSWORD=$POSTGRES_PASSWORD psql "host=127.0.0.1 user=postgres dbname=main sslmode=${m}" -Atc "select ssl from pg_stat_ssl where pid=pg_backend_pid()"`)
       assert.equal(ssl('require'), 't'); assert.equal(ssl('disable'), 'f')
       const last = (await api(`/services/${pg}/deployments`))[0].id; await api(`/deployments/${last}/restart`, 'POST', {}); await sleep(3000); assert.equal(ssl('require'), 't')
+      // Servicio duplicado: configuración igual, dominio y puerto propios, sin desplegar
+      const dup = await api(`/services/${web}/duplicate`, 'POST', {}), dpg = await api(`/services/${pg}/duplicate`, 'POST', {}); v = await api(`/envs/${p.env}`)
+      const a = v.services.find((s: any) => s.id === dup.id), b = v.services.find((s: any) => s.id === dpg.id), o = v.services.find((s: any) => s.id === pg)
+      assert.equal(a.isNew, true); assert.equal(a.config.vars.DATABASE_URL, '${{Postgres.DATABASE_URL}}'); assert.notEqual(a.config.domains[0], domain); assert.equal(b.name, 'Postgres-copia'); assert.notEqual(b.config.tcp.hostPort, o.config.tcp.hostPort)
+      for (const x of [a, b]) await api(`/services/${x.id}`, 'DELETE', { confirm: x.name })
       // Entorno duplicado
       const e2 = await api(`/projects/${p.id}/envs`, 'POST', { name: 'staging', from: p.env }); v = await api(`/envs/${e2.id}`)
       assert.equal(v.services.length, 2); assert.notEqual(v.services[1].config.domains[0], domain)

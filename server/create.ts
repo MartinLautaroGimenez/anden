@@ -66,6 +66,15 @@ export function copyEnv(src: Env, name: string, o: { pr?: Env['pr']; map?: (s: S
     return id
   })
 }
+/** Copia un servicio en el mismo entorno, sin desplegarlo: con dominio y puerto propios y volúmenes vacíos. */
+export function duplicate(s: Service): string {
+  return db.tx(() => {
+    const n = freeName(s.env_id, `${s.name.slice(0, 32)}-copia`), own = (t: string) => renameRefs(t, s.name, n), c = structuredClone(s.config), e = db.env(s.env_id)!
+    // El usuario de sólo lectura vive dentro de la base original.
+    const vars = Object.fromEntries(Object.entries(c.vars).filter(([k]) => s.icon !== 'postgres' || !/^READONLY_(USER|PASSWORD|DATABASE_URL)$/.test(k)).map(([k, v]) => [k, own(v)]))
+    return db.insertService({ env_id: s.env_id, name: n, kind: s.kind, icon: s.icon, ...place(s.env_id), grp: s.grp, config: { ...c, vars, args: c.args.map(own), files: c.files.map(f => ({ ...f, content: own(f.content) })), domains: c.domains.length ? [generatedDomain(n, e.name, takenDomains())] : [], tcp: c.tcp && { ...c.tcp, hostPort: freeTcpPort() } } })
+  })
+}
 const JWT = (role: string, key: string) => { const b = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url'), t = Math.floor(Date.now() / 1000), h = `${b({ alg: 'HS256', typ: 'JWT' })}.${b({ role, iss: 'supabase', iat: t, exp: t + 10 * 365 * 86400 })}`; return `${h}.${crypto.createHmac('sha256', key).update(h).digest('base64url')}` }
 
 export function createFrom(envId: string, b: any): string[] {
