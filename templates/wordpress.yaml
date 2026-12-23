@@ -1,0 +1,17 @@
+name: WordPress
+description: WordPress with MySQL
+icon: wordpress
+category: CMS
+services:
+  - use: mysql
+  - name: WordPress
+    icon: wordpress
+    image: wordpress:latest
+    port: 80
+    domain: true
+    volumes: [{ name: wordpress-data, mount: /var/www/html }]
+    vars:
+      WORDPRESS_DB_HOST: ${{MySQL.ANDEN_PRIVATE_DOMAIN}}:3306
+      WORDPRESS_DB_USER: root
+      WORDPRESS_DB_PASSWORD: ${{MySQL.MYSQL_ROOT_PASSWORD}}
+      WORDPRESS_DB_NAME: ${{MySQL.MYSQL_DATABASE}}

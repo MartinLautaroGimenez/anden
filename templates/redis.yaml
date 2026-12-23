@@ -1,0 +1,16 @@
+name: Redis
+description: Redis 8 with a password and append-only persistence
+icon: redis
+category: Databases
+services:
+  - name: Redis
+    kind: database
+    icon: redis
+    image: redis:8-alpine
+    port: 6379
+    args: [redis-server, --requirepass, "${{REDIS_PASSWORD}}", --appendonly, "yes"]
+    volumes: [{ name: redis-volume, mount: /data }]
+    vars:
+      REDIS_PASSWORD: ${{secret(32)}}
+      REDISCLI_AUTH: ${{REDIS_PASSWORD}}
+      REDIS_URL: redis://default:${{REDIS_PASSWORD}}@${{ANDEN_PRIVATE_DOMAIN}}:6379

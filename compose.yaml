@@ -1,0 +1,30 @@
+name: anden
+services:
+  panel:
+    build: .
+    container_name: anden-panel
+    restart: always
+    init: true
+    env_file: .env
+    environment:
+      PANEL_UPSTREAM: anden-panel:4000
+    # El panel sólo se publica en la propia VM; desde afuera se entra por PANEL_DOMAIN o por un túnel SSH.
+    ports: ["127.0.0.1:4000:4000"]
+    volumes:
+      - data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [core]
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: always
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    networks: [core]
+volumes:
+  data:
+networks:
+  core:
+    name: anden-core
+    ipam: { config: [{ subnet: 10.201.0.0/24 }] }

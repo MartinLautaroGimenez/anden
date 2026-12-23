@@ -1,0 +1,26 @@
+name: n8n
+description: Workflow automation with its own PostgreSQL
+icon: n8n
+category: Automation
+services:
+  - use: postgres
+  - name: n8n
+    icon: n8n
+    image: docker.n8n.io/n8nio/n8n:latest
+    port: 5678
+    domain: true
+    healthPath: /healthz
+    volumes: [{ name: n8n-data, mount: /home/node/.n8n }]
+    vars:
+      N8N_ENCRYPTION_KEY: ${{secret(32)}}
+      N8N_PORT: "5678"
+      N8N_HOST: ${{ANDEN_PUBLIC_DOMAIN}}
+      WEBHOOK_URL: ${{ANDEN_PUBLIC_URL}}/
+      N8N_EDITOR_BASE_URL: ${{ANDEN_PUBLIC_URL}}
+      N8N_PROXY_HOPS: "1"
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: ${{Postgres.PGHOST}}
+      DB_POSTGRESDB_PORT: ${{Postgres.PGPORT}}
+      DB_POSTGRESDB_DATABASE: ${{Postgres.PGDATABASE}}
+      DB_POSTGRESDB_USER: ${{Postgres.PGUSER}}
+      DB_POSTGRESDB_PASSWORD: ${{Postgres.PGPASSWORD}}

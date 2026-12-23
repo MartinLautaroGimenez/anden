@@ -1,0 +1,15 @@
+name: MySQL
+description: MySQL 9 database with a persistent volume
+icon: mysql
+category: Databases
+services:
+  - name: MySQL
+    kind: database
+    icon: mysql
+    image: mysql:9
+    port: 3306
+    volumes: [{ name: mysql-volume, mount: /var/lib/mysql }]
+    vars:
+      MYSQL_ROOT_PASSWORD: ${{secret(32)}}
+      MYSQL_DATABASE: main
+      MYSQL_URL: mysql://root:${{MYSQL_ROOT_PASSWORD}}@${{ANDEN_PRIVATE_DOMAIN}}:3306/${{MYSQL_DATABASE}}

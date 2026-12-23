@@ -1,0 +1,41 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { EnvView } from '../../server/types.ts'
+
+export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const r = await fetch(`/api${path}`, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const j = await r.json().catch(() => ({ error: `Error ${r.status}` }))
+  if (!r.ok) { if (r.status === 401 && path !== '/login') window.dispatchEvent(new Event('signed-out')); throw new Error(j.error ?? `Error ${r.status}`) }
+  return j
+}
+/* Avisos */
+export interface Toast { id: number; text: string; bad: boolean }
+let toasts: Toast[] = []; const subs = new Set<() => void>(); let seq = 0
+const emit = () => subs.forEach(f => f())
+export const toast = (text: string, bad = false) => { const t = { id: ++seq, text, bad }; toasts = [...toasts, t].slice(-4); emit(); setTimeout(() => { toasts = toasts.filter(x => x !== t); emit() }, bad ? 7000 : 3000) }
+export const useToasts = () => useSyncExternalStore(f => { subs.add(f); return () => { subs.delete(f) } }, () => toasts)
+/** Ejecuta una acción mostrando el error si falla. */
+export async function act<T>(fn: () => Promise<T>, ok?: string): Promise<T | undefined> { try { const r = await fn(); if (ok) toast(ok); return r } catch (e) { toast((e as Error).message, true) } }
+
+/* Rutas */
+export const go = (p: string, replace = false) => { if (p === location.pathname) return; history[replace ? 'replaceState' : 'pushState'](null, '', p); window.dispatchEvent(new Event('popstate')) }
+export const usePath = () => useSyncExternalStore(f => { window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f) }, () => location.pathname)
+
+/** Consulta con refresco periódico; conserva la referencia si nada cambió. */
+export function usePoll<T>(path: string | null, ms = 0): { data: T | null; error: string; reload: () => Promise<void> } {
+  const [s, set] = useState<{ path: string | null; raw: string; data: T | null; error: string }>({ path: null, raw: '', data: null, error: '' })
+  const cur = useRef(path); cur.current = path
+  const reload = useCallback(async () => {
+    if (!path) return
+    try { const d = await api<T>(path), raw = JSON.stringify(d); if (cur.current === path) set(o => o.path === path && o.raw === raw && !o.error ? o : { path, raw, data: d, error: '' }) }
+    catch (e) { if (cur.current === path) set(o => ({ path, raw: '', data: o.path === path ? o.data : null, error: (e as Error).message })) }
+  }, [path])
+  useEffect(() => { void reload(); if (!ms) return; const t = setInterval(() => { if (!document.hidden) void reload() }, ms); return () => clearInterval(t) }, [reload, ms])
+  return { data: s.path === path ? s.data : null, error: s.path === path ? s.error : '', reload }
+}
+export interface ServerInfo { cpus: number; memMb: number; baseDomain: string; scheme: string; port: string; tcpHost: string; github: string | null; webhookSecret: string; webhookUrl: string }
+export interface Ctx { env: EnvView; reload: () => Promise<void>; server: ServerInfo }
+export const ws = (p: string) => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws${p}`)
+export const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); for (const [n, u] of [[86400, 'day'], [3600, 'hour'], [60, 'minute']] as const) if (s >= n) { const x = Math.floor(s / n); return `${x} ${u}${x > 1 ? 's' : ''} ago` } return 'just now' }
+export const bytes = (n: number, d = 1) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++ } return `${n >= 100 || !i ? Math.round(n) : +n.toFixed(d)} ${u[i]}` }
+export const copy = (t: string) => act(() => navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(new Error('Copying needs HTTPS')), 'Copied')
+export type { ServiceView, EnvView, TemplateView, MetricPoint, Deployment, Config } from '../../server/types.ts'

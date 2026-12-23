@@ -1,0 +1,20 @@
+name: Metabase
+description: Dashboards and business intelligence with PostgreSQL
+icon: metabase
+category: Analytics
+services:
+  - use: postgres
+  - name: Metabase
+    icon: metabase
+    image: metabase/metabase:latest
+    port: 3000
+    domain: true
+    healthPath: /api/health
+    healthTimeout: 400
+    vars:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: ${{Postgres.PGHOST}}
+      MB_DB_PORT: ${{Postgres.PGPORT}}
+      MB_DB_DBNAME: ${{Postgres.PGDATABASE}}
+      MB_DB_USER: ${{Postgres.PGUSER}}
+      MB_DB_PASS: ${{Postgres.PGPASSWORD}}

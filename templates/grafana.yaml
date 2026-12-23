@@ -1,0 +1,16 @@
+name: Grafana
+description: Dashboards for metrics and logs
+icon: grafana
+category: Monitoring
+services:
+  - name: Grafana
+    icon: grafana
+    image: grafana/grafana:latest
+    port: 3000
+    domain: true
+    healthPath: /api/health
+    volumes: [{ name: grafana-data, mount: /var/lib/grafana }]
+    vars:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${{secret(24)}}
+      GF_SERVER_ROOT_URL: ${{ANDEN_PUBLIC_URL}}

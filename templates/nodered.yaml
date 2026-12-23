@@ -1,0 +1,11 @@
+name: Node-RED
+description: Flow-based programming for IoT and automation
+icon: nodered
+category: Automation
+services:
+  - name: Node-RED
+    icon: nodered
+    image: nodered/node-red:latest
+    port: 1880
+    domain: true
+    volumes: [{ name: nodered-data, mount: /data }]

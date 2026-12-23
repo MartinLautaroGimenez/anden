@@ -1,0 +1,22 @@
+name: PostgreSQL
+description: PostgreSQL 17 database with a persistent volume
+icon: postgres
+category: Databases
+services:
+  - name: Postgres
+    kind: database
+    icon: postgres
+    image: postgres:17-alpine
+    port: 5432
+    volumes: [{ name: postgres-volume, mount: /var/lib/postgresql/data }]
+    vars:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${{secret(32)}}
+      POSTGRES_DB: main
+      PGDATA: /var/lib/postgresql/data/pgdata
+      PGHOST: ${{ANDEN_PRIVATE_DOMAIN}}
+      PGPORT: "5432"
+      PGUSER: ${{POSTGRES_USER}}
+      PGPASSWORD: ${{POSTGRES_PASSWORD}}
+      PGDATABASE: ${{POSTGRES_DB}}
+      DATABASE_URL: postgresql://${{PGUSER}}:${{PGPASSWORD}}@${{PGHOST}}:${{PGPORT}}/${{PGDATABASE}}

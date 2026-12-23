@@ -1,0 +1,15 @@
+name: MongoDB
+description: MongoDB 8 document database
+icon: mongo
+category: Databases
+services:
+  - name: MongoDB
+    kind: database
+    icon: mongo
+    image: mongo:8
+    port: 27017
+    volumes: [{ name: mongo-volume, mount: /data/db }]
+    vars:
+      MONGO_INITDB_ROOT_USERNAME: mongo
+      MONGO_INITDB_ROOT_PASSWORD: ${{secret(32)}}
+      MONGO_URL: mongodb://${{MONGO_INITDB_ROOT_USERNAME}}:${{MONGO_INITDB_ROOT_PASSWORD}}@${{ANDEN_PRIVATE_DOMAIN}}:27017
