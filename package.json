@@ -12,7 +12,7 @@
     "build": "vite build web",
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=ExperimentalWarning --test test/unit.test.ts",
-    "test:e2e": "node --disable-warning=ExperimentalWarning --test test/e2e.test.ts"
+    "test:e2e": "node --disable-warning=ExperimentalWarning --test test/e2e.test.ts test/e2e-integraciones.test.ts"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",

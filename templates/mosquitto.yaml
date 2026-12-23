@@ -1,0 +1,25 @@
+name: Mosquitto
+description: MQTT broker for IoT devices, with username and password
+icon: mosquitto
+category: IoT
+services:
+  - name: Mosquitto
+    icon: mosquitto
+    image: eclipse-mosquitto:2
+    port: 1883
+    tcp: 1883
+    volumes: [{ name: mosquitto-data, mount: /mosquitto/data }]
+    start: mosquitto_passwd -b -c /tmp/passwd "$MQTT_USER" "$MQTT_PASSWORD" && chown mosquitto /tmp/passwd && exec mosquitto -c /mosquitto/config/mosquitto.conf
+    files:
+      - path: /mosquitto/config/mosquitto.conf
+        content: |
+          persistence true
+          persistence_location /mosquitto/data/
+          log_dest stdout
+          listener 1883
+          allow_anonymous false
+          password_file /tmp/passwd
+    vars:
+      MQTT_USER: anden
+      MQTT_PASSWORD: ${{secret(24)}}
+      MQTT_URL: mqtt://${{MQTT_USER}}:${{MQTT_PASSWORD}}@${{ANDEN_PRIVATE_DOMAIN}}:1883

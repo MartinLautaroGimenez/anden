@@ -1,0 +1,16 @@
+name: Home Assistant
+description: Home automation. Devices that need discovery on the local network must be added by IP
+icon: homeassistant
+category: IoT
+services:
+  - name: Home Assistant
+    icon: homeassistant
+    image: ghcr.io/home-assistant/home-assistant:stable
+    port: 8123
+    domain: true
+    healthTimeout: 600
+    volumes: [{ name: ha-config, mount: /config }]
+    start: |-
+      [ -f /config/configuration.yaml ] || printf 'default_config:\nhttp:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 10.0.0.0/8\n' > /config/configuration.yaml; exec /init
+    vars:
+      TZ: UTC

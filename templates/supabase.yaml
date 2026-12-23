@@ -1,0 +1,426 @@
+# Basado en el docker-compose oficial de Supabase (Apache-2.0). Sin Edge Functions, pooler ni transformación de imágenes.
+name: Supabase
+description: Postgres, auth, instant APIs, realtime and storage with a dashboard. Uses about 2.5 GB of memory
+icon: supabase
+category: Backend
+services:
+  - name: Supabase DB
+    kind: database
+    icon: supabase
+    image: supabase/postgres:17.6.1.136
+    port: 5432
+    healthTimeout: 600
+    volumes: [{ name: supabase-db, mount: /var/lib/postgresql/data }, { name: supabase-db-config, mount: /etc/postgresql-custom }]
+    args: [postgres, -c, config_file=/etc/postgresql/postgresql.conf, -c, log_min_messages=fatal]
+    vars:
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_PORT: "5432"
+      PGPORT: "5432"
+      POSTGRES_DB: postgres
+      PGDATABASE: postgres
+      POSTGRES_PASSWORD: ${{secret(32)}}
+      PGPASSWORD: ${{POSTGRES_PASSWORD}}
+      JWT_EXP: "3600"
+      JWT_SECRET: ${{jwt()}}
+      DATABASE_URL: postgresql://postgres:${{POSTGRES_PASSWORD}}@${{ANDEN_PRIVATE_DOMAIN}}:5432/postgres
+    files:
+      - path: /docker-entrypoint-initdb.d/init-scripts/98-webhooks.sql
+        content: |
+          BEGIN;
+            -- Create pg_net extension
+            CREATE EXTENSION IF NOT EXISTS pg_net SCHEMA extensions;
+            -- Create supabase_functions schema
+            CREATE SCHEMA supabase_functions AUTHORIZATION supabase_admin;
+            GRANT USAGE ON SCHEMA supabase_functions TO postgres, anon, authenticated, service_role;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA supabase_functions GRANT ALL ON TABLES TO postgres, anon, authenticated, service_role;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA supabase_functions GRANT ALL ON FUNCTIONS TO postgres, anon, authenticated, service_role;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA supabase_functions GRANT ALL ON SEQUENCES TO postgres, anon, authenticated, service_role;
+            -- supabase_functions.migrations definition
+            CREATE TABLE supabase_functions.migrations (
+              version text PRIMARY KEY,
+              inserted_at timestamptz NOT NULL DEFAULT NOW()
+            );
+            -- Initial supabase_functions migration
+            INSERT INTO supabase_functions.migrations (version) VALUES ('initial');
+            -- supabase_functions.hooks definition
+            CREATE TABLE supabase_functions.hooks (
+              id bigserial PRIMARY KEY,
+              hook_table_id integer NOT NULL,
+              hook_name text NOT NULL,
+              created_at timestamptz NOT NULL DEFAULT NOW(),
+              request_id bigint
+            );
+            CREATE INDEX supabase_functions_hooks_request_id_idx ON supabase_functions.hooks USING btree (request_id);
+            CREATE INDEX supabase_functions_hooks_h_table_id_h_name_idx ON supabase_functions.hooks USING btree (hook_table_id, hook_name);
+            COMMENT ON TABLE supabase_functions.hooks IS 'Supabase Functions Hooks: Audit trail for triggered hooks.';
+            CREATE FUNCTION supabase_functions.http_request()
+              RETURNS trigger
+              LANGUAGE plpgsql
+              AS $function$
+              DECLARE
+                request_id bigint;
+                payload jsonb;
+                url text := TG_ARGV[0]::text;
+                method text := TG_ARGV[1]::text;
+                headers jsonb DEFAULT '{}'::jsonb;
+                params jsonb DEFAULT '{}'::jsonb;
+                timeout_ms integer DEFAULT 1000;
+              BEGIN
+                IF url IS NULL OR url = 'null' THEN
+                  RAISE EXCEPTION 'url argument is missing';
+                END IF;
+
+                IF method IS NULL OR method = 'null' THEN
+                  RAISE EXCEPTION 'method argument is missing';
+                END IF;
+
+                IF TG_ARGV[2] IS NULL OR TG_ARGV[2] = 'null' THEN
+                  headers = '{"Content-Type": "application/json"}'::jsonb;
+                ELSE
+                  headers = TG_ARGV[2]::jsonb;
+                END IF;
+
+                IF TG_ARGV[3] IS NULL OR TG_ARGV[3] = 'null' THEN
+                  params = '{}'::jsonb;
+                ELSE
+                  params = TG_ARGV[3]::jsonb;
+                END IF;
+
+                IF TG_ARGV[4] IS NULL OR TG_ARGV[4] = 'null' THEN
+                  timeout_ms = 1000;
+                ELSE
+                  timeout_ms = TG_ARGV[4]::integer;
+                END IF;
+
+                CASE
+                  WHEN method = 'GET' THEN
+                    SELECT http_get INTO request_id FROM net.http_get(
+                      url,
+                      params,
+                      headers,
+                      timeout_ms
+                    );
+                  WHEN method = 'POST' THEN
+                    payload = jsonb_build_object(
+                      'old_record', OLD,
+                      'record', NEW,
+                      'type', TG_OP,
+                      'table', TG_TABLE_NAME,
+                      'schema', TG_TABLE_SCHEMA
+                    );
+
+                    SELECT http_post INTO request_id FROM net.http_post(
+                      url,
+                      payload,
+                      params,
+                      headers,
+                      timeout_ms
+                    );
+                  ELSE
+                    RAISE EXCEPTION 'method argument % is invalid', method;
+                END CASE;
+
+                INSERT INTO supabase_functions.hooks
+                  (hook_table_id, hook_name, request_id)
+                VALUES
+                  (TG_RELID, TG_NAME, request_id);
+
+                RETURN NEW;
+              END
+            $function$;
+            -- Supabase super admin
+            DO
+            $$
+            BEGIN
+              IF NOT EXISTS (
+                SELECT 1
+                FROM pg_roles
+                WHERE rolname = 'supabase_functions_admin'
+              )
+              THEN
+                CREATE USER supabase_functions_admin NOINHERIT CREATEROLE LOGIN NOREPLICATION;
+              END IF;
+            END
+            $$;
+            GRANT ALL PRIVILEGES ON SCHEMA supabase_functions TO supabase_functions_admin;
+            GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA supabase_functions TO supabase_functions_admin;
+            GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA supabase_functions TO supabase_functions_admin;
+            ALTER USER supabase_functions_admin SET search_path = "supabase_functions";
+            ALTER table "supabase_functions".migrations OWNER TO supabase_functions_admin;
+            ALTER table "supabase_functions".hooks OWNER TO supabase_functions_admin;
+            ALTER function "supabase_functions".http_request() OWNER TO supabase_functions_admin;
+            GRANT supabase_functions_admin TO postgres;
+            -- http_request() is SECURITY DEFINER and runs as supabase_functions_admin. Serializing
+            -- NEW/OLD can touch objects in the extensions schema (PostGIS geometry reads
+            -- extensions.spatial_ref_sys), so the role needs USAGE on it.
+            GRANT USAGE ON SCHEMA extensions TO supabase_functions_admin;
+            -- Remove unused supabase_pg_net_admin role
+            DO
+            $$
+            BEGIN
+              IF EXISTS (
+                SELECT 1
+                FROM pg_roles
+                WHERE rolname = 'supabase_pg_net_admin'
+              )
+              THEN
+                REASSIGN OWNED BY supabase_pg_net_admin TO supabase_admin;
+                DROP OWNED BY supabase_pg_net_admin;
+                DROP ROLE supabase_pg_net_admin;
+              END IF;
+            END
+            $$;
+            INSERT INTO supabase_functions.migrations (version) VALUES ('20210809183423_update_grants');
+            ALTER function supabase_functions.http_request() SECURITY DEFINER;
+            ALTER function supabase_functions.http_request() SET search_path = supabase_functions;
+            REVOKE ALL ON FUNCTION supabase_functions.http_request() FROM PUBLIC;
+            GRANT EXECUTE ON FUNCTION supabase_functions.http_request() TO postgres, anon, authenticated, service_role;
+          COMMIT;
+      - path: /docker-entrypoint-initdb.d/init-scripts/99-roles.sql
+        content: |
+          \set pgpass `echo "$POSTGRES_PASSWORD"`
+
+          ALTER USER authenticator WITH PASSWORD :'pgpass';
+          ALTER USER pgbouncer WITH PASSWORD :'pgpass';
+          ALTER USER supabase_auth_admin WITH PASSWORD :'pgpass';
+          ALTER USER supabase_functions_admin WITH PASSWORD :'pgpass';
+          ALTER USER supabase_storage_admin WITH PASSWORD :'pgpass';
+      - path: /docker-entrypoint-initdb.d/init-scripts/99-jwt.sql
+        content: |
+          \set jwt_exp `echo "$JWT_EXP"`
+
+          ALTER DATABASE postgres SET "app.settings.jwt_exp" TO :'jwt_exp';
+      - path: /docker-entrypoint-initdb.d/migrations/99-realtime.sql
+        content: |
+          \set pguser `echo "$POSTGRES_USER"`
+
+          create schema if not exists _realtime;
+          alter schema _realtime owner to :pguser;
+      - path: /docker-entrypoint-initdb.d/migrations/99-privileges.sql
+        content: |
+          -- Keep new tables and sequences in the public schema closed to the API roles
+          -- until access is granted explicitly. New functions stay executable through
+          -- the built-in grant to PUBLIC.
+          ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+            REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM anon, authenticated, service_role;
+          ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+            REVOKE USAGE, SELECT, UPDATE ON SEQUENCES FROM anon, authenticated, service_role;
+          ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+            REVOKE EXECUTE ON FUNCTIONS FROM anon, authenticated, service_role;
+  - name: Supabase Auth
+    icon: supabase
+    image: supabase/gotrue:v2.200.0
+    port: 9999
+    healthPath: /health
+    vars:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: ${{Supabase.SUPABASE_URL}}/auth/v1
+      GOTRUE_JWT_ISSUER: ${{Supabase.SUPABASE_URL}}/auth/v1
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${{Supabase DB.POSTGRES_PASSWORD}}@${{Supabase DB.ANDEN_PRIVATE_DOMAIN}}:5432/postgres
+      GOTRUE_SITE_URL: http://localhost:3000
+      GOTRUE_URI_ALLOW_LIST: ""
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_SECRET: ${{Supabase DB.JWT_SECRET}}
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_SMTP_ADMIN_EMAIL: ""
+      GOTRUE_SMTP_HOST: ""
+      GOTRUE_SMTP_PORT: "587"
+      GOTRUE_SMTP_USER: ""
+      GOTRUE_SMTP_PASS: ""
+      GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+  - name: Supabase REST
+    icon: supabase
+    image: postgrest/postgrest:v14.18
+    port: 3000
+    vars:
+      PGRST_DB_URI: postgres://authenticator:${{Supabase DB.POSTGRES_PASSWORD}}@${{Supabase DB.ANDEN_PRIVATE_DOMAIN}}:5432/postgres
+      PGRST_DB_SCHEMAS: public,graphql_public
+      PGRST_DB_MAX_ROWS: "1000"
+      PGRST_DB_EXTRA_SEARCH_PATH: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${{Supabase DB.JWT_SECRET}}
+      PGRST_APP_SETTINGS_JWT_EXP: "3600"
+  - name: Supabase Realtime
+    icon: supabase
+    image: supabase/realtime:v2.190.20
+    port: 4000
+    start: exec /usr/bin/tini -s -g -- /app/run.sh /app/bin/server
+    vars:
+      PORT: "4000"
+      DB_HOST: ${{Supabase DB.ANDEN_PRIVATE_DOMAIN}}
+      DB_PORT: "5432"
+      DB_USER: supabase_admin
+      DB_PASSWORD: ${{Supabase DB.POSTGRES_PASSWORD}}
+      DB_NAME: postgres
+      DB_AFTER_CONNECT_QUERY: SET search_path TO _realtime
+      DB_ENC_KEY: ${{secret(16)}}
+      API_JWT_SECRET: ${{Supabase DB.JWT_SECRET}}
+      METRICS_JWT_SECRET: ${{Supabase DB.JWT_SECRET}}
+      SECRET_KEY_BASE: ${{secret(64)}}
+      RELEASE_COOKIE: ${{secret(40)}}
+      ERL_AFLAGS: -proto_dist inet_tcp
+      GEN_RPC_SOCKET_IP: 127.0.0.1
+      CLUSTER_STRATEGIES: ""
+      RLIMIT_NOFILE: "10000"
+      APP_NAME: realtime
+      SEED_SELF_HOST: "true"
+      RUN_JANITOR: "true"
+      DISABLE_HEALTHCHECK_LOGGING: "true"
+  - name: Supabase Meta
+    icon: supabase
+    image: supabase/postgres-meta:v1.1.1
+    port: 8080
+    healthPath: /health
+    vars:
+      PG_META_PORT: "8080"
+      PG_META_DB_HOST: ${{Supabase DB.ANDEN_PRIVATE_DOMAIN}}
+      PG_META_DB_PORT: "5432"
+      PG_META_DB_NAME: postgres
+      PG_META_DB_USER: postgres
+      PG_META_DB_PASSWORD: ${{Supabase DB.POSTGRES_PASSWORD}}
+      CRYPTO_KEY: ${{secret(32)}}
+  - name: Supabase
+    icon: supabase
+    image: caddy:2-alpine
+    port: 8000
+    domain: true
+
+    start: export DASHBOARD_HASH="$(caddy hash-password --plaintext "$DASHBOARD_PASSWORD")"; exec caddy run --config /etc/caddy/Caddyfile
+    vars:
+      DASHBOARD_USERNAME: supabase
+      DASHBOARD_PASSWORD: ${{secret(24)}}
+      SUPABASE_URL: ${{ANDEN_PUBLIC_URL}}
+      ANON_KEY: ${{jwt(anon)}}
+      SERVICE_ROLE_KEY: ${{jwt(service_role)}}
+      AUTH_HOST: supabase-auth.anden.internal
+      REST_HOST: supabase-rest.anden.internal
+      REALTIME_HOST: supabase-realtime.anden.internal
+      STORAGE_HOST: supabase-storage.anden.internal
+      STUDIO_HOST: supabase-studio.anden.internal
+    files:
+      - path: /etc/caddy/Caddyfile
+        content: |
+          {
+            admin off
+            auto_https off
+          }
+          :8000 {
+            route {
+              @blocked path /api/mcp* /mcp* /realtime/v1/api/tenants* /realtime/v1/api/openapi*
+              respond @blocked "Access is forbidden." 403
+              @nokey {
+                path /auth/v1/* /rest/v1/* /graphql/v1* /realtime/v1/*
+                not path /auth/v1/verify* /auth/v1/callback* /auth/v1/authorize* /auth/v1/.well-known/* /auth/v1/sso/saml/*
+                not method OPTIONS
+                not header apikey {$ANON_KEY}
+                not header apikey {$SERVICE_ROLE_KEY}
+                not query apikey={$ANON_KEY}
+                not query apikey={$SERVICE_ROLE_KEY}
+              }
+              respond @nokey `{"message":"No valid API key found in request"}` 401
+              @schema {
+                path /rest/v1/
+                not method OPTIONS
+                not header apikey {$SERVICE_ROLE_KEY}
+              }
+              respond @schema `{"message":"Only the service_role key can read the schema"}` 403
+              @bare {
+                header apikey *
+                not header Authorization *
+              }
+              request_header @bare Authorization "Bearer {http.request.header.apikey}"
+              handle_path /auth/v1/* {
+                reverse_proxy {$AUTH_HOST}:9999
+              }
+              handle_path /rest/v1/* {
+                reverse_proxy {$REST_HOST}:3000
+              }
+              handle /graphql/v1* {
+                rewrite * /rpc/graphql
+                reverse_proxy {$REST_HOST}:3000 {
+                  header_up Content-Profile graphql_public
+                }
+              }
+              handle /realtime/v1/api/* {
+                uri strip_prefix /realtime/v1
+                reverse_proxy {$REALTIME_HOST}:4000 {
+                  header_up Host realtime-dev.supabase-realtime
+                }
+              }
+              handle_path /realtime/v1/* {
+                rewrite * /socket{uri}
+                reverse_proxy {$REALTIME_HOST}:4000 {
+                  header_up Host realtime-dev.supabase-realtime
+                }
+              }
+              handle_path /storage/v1/* {
+                reverse_proxy {$STORAGE_HOST}:5000
+              }
+              handle {
+                basic_auth {
+                  {$DASHBOARD_USERNAME} {$DASHBOARD_HASH}
+                }
+                reverse_proxy {$STUDIO_HOST}:3000 {
+                  header_up -Authorization
+                }
+              }
+            }
+          }
+  - name: Supabase Storage
+    icon: supabase
+    image: supabase/storage-api:v1.112.8
+    port: 5000
+    healthPath: /status
+    volumes: [{ name: supabase-storage, mount: /var/lib/storage }]
+    vars:
+      ANON_KEY: ${{Supabase.ANON_KEY}}
+      SERVICE_KEY: ${{Supabase.SERVICE_ROLE_KEY}}
+      AUTH_JWT_SECRET: ${{Supabase DB.JWT_SECRET}}
+      DATABASE_URL: postgres://supabase_storage_admin:${{Supabase DB.POSTGRES_PASSWORD}}@${{Supabase DB.ANDEN_PRIVATE_DOMAIN}}:5432/postgres
+      STORAGE_PUBLIC_URL: ${{Supabase.SUPABASE_URL}}
+      REQUEST_ALLOW_X_FORWARDED_PATH: "true"
+      FILE_SIZE_LIMIT: "52428800"
+      UPLOAD_SIGNED_URL_EXPIRATION_TIME: "7200"
+      STORAGE_BACKEND: file
+      GLOBAL_S3_BUCKET: stub
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: stub
+      REGION: stub
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+      S3_PROTOCOL_ACCESS_KEY_ID: ${{secret(32)}}
+      S3_PROTOCOL_ACCESS_KEY_SECRET: ${{secret(64)}}
+  - name: Supabase Studio
+    icon: supabase
+    image: supabase/studio:2026.12.21-sha-0ceff90
+    port: 3000
+    healthPath: /api/platform/profile
+    vars:
+      HOSTNAME: 0.0.0.0
+      STUDIO_PG_META_URL: http://supabase-meta.anden.internal:8080
+      POSTGRES_HOST: ${{Supabase DB.ANDEN_PRIVATE_DOMAIN}}
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${{Supabase DB.POSTGRES_PASSWORD}}
+      POSTGRES_USER_READ_WRITE: postgres
+      PG_META_CRYPTO_KEY: ${{Supabase Meta.CRYPTO_KEY}}
+      PGRST_DB_SCHEMAS: public,graphql_public
+      PGRST_DB_MAX_ROWS: "1000"
+      PGRST_DB_EXTRA_SEARCH_PATH: public
+      DEFAULT_ORGANIZATION_NAME: Default Organization
+      DEFAULT_PROJECT_NAME: Default Project
+      SUPABASE_URL: http://supabase.anden.internal:8000
+      SUPABASE_PUBLIC_URL: ${{Supabase.SUPABASE_URL}}
+      SUPABASE_ANON_KEY: ${{Supabase.ANON_KEY}}
+      SUPABASE_SERVICE_KEY: ${{Supabase.SERVICE_ROLE_KEY}}
+      AUTH_JWT_SECRET: ${{Supabase DB.JWT_SECRET}}
+      ENABLED_FEATURES_LOGS_ALL: "false"

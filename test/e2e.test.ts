@@ -1,51 +1,13 @@
-/** Levanta el panel real contra Docker y recorre el flujo completo. Crea y borra sólo recursos con prefijo propio. */
-import test, { after, before } from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
-import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-e2e-')), repo = path.join(dir, 'hello'), PREFIX = 'andene2e', EDGE = 18080, PANEL = 14000, TG = 14001, alerts: string[] = []
-const tg = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d); q.on('end', () => { alerts.push(JSON.parse(b).text); r.end('{}') }) }).listen(TG, '127.0.0.1')
-const inside = (sid: string, cmd: string) => execFileSync('docker', ['exec', execFileSync('docker', ['ps', '-q', '--filter', `label=${PREFIX}.service=${sid}`]).toString().trim().split('\n')[0], 'sh', '-c', cmd]).toString().trim()
-async function backup(sid: string) { const { id } = await api(`/services/${sid}/backups`, 'POST', {}); for (let i = 0; i < 160; i++) { const b = (await api(`/services/${sid}/backups`)).find((x: any) => x.id === id); if (b.status !== 'RUNNING') { assert.equal(b.status, 'DONE', b.error); return b } await sleep(250) } throw new Error('backup timeout') }
-const restore = (b: any, name: string) => api(`/backups/${b.id}/restore`, 'POST', { confirm: name })
-const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a])
-let srv: ChildProcess, out = '', cookie = ''
-async function api(p: string, method = 'GET', body?: unknown): Promise<any> {
-  const r = await fetch(`http://127.0.0.1:${PANEL}/api${p}`, { method, headers: { cookie, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) })
-  if (r.headers.get('set-cookie')) cookie = r.headers.get('set-cookie')!.split(';')[0]
-  const j = await r.json(); if (!r.ok) throw new Error(j.error); return j
-}
-const hit = (host: string, p = '/'): Promise<{ status: number; body: string }> => new Promise((ok, no) => http.get({ port: EDGE, host: '127.0.0.1', path: p, headers: { host }, agent: false }, r => { let b = ''; r.on('data', d => b += d); r.on('end', () => ok({ status: r.statusCode!, body: b })) }).on('error', no))
-async function done(sid: string, dep: string): Promise<any> {
-  for (let i = 0; i < 400; i++) { const d = (await api(`/services/${sid}/deployments`)).find((x: any) => x.id === dep); if (d?.finished) { if (d.status === 'FAILED') console.log(fs.readFileSync(path.join(dir, 'data/logs', `${dep}.build.log`), 'utf8').slice(-2500)); return d } await sleep(250) }
-  throw new Error('timeout')
-}
-const app = (v: string) => `require('http').createServer((q,r)=>r.end(JSON.stringify({v:'${v}',msg:process.env.MSG,db:process.env.DATABASE_URL,built:require('fs').readFileSync('built.txt','utf8').trim()}))).listen(process.env.PORT)`
-
-before(async () => {
-  fs.mkdirSync(repo); execFileSync('git', ['init', '-q', '-b', 'main', repo])
-  fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'hello', scripts: { build: 'echo $MSG > built.txt', start: 'node index.js' } }))
-  fs.writeFileSync(path.join(repo, 'index.js'), app('1')); git('add', '.'); git('commit', '-qm', 'first')
-  srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.ts'], { env: { ...process.env, DATA_DIR: path.join(dir, 'data'), ANDEN_PREFIX: PREFIX, PANEL_PORT: String(PANEL), HTTP_PORT: String(EDGE), SUBNET_BASE: '231', GIT_ALLOW_PROTOCOL: 'file:https', POLL_SECONDS: '3', TELEGRAM_API: `http://127.0.0.1:${TG}` } })
-  srv.stdout!.on('data', d => out += d); srv.stderr!.on('data', d => { out += d; if (process.env.VERBOSE) process.stderr.write(d) })
-  for (let i = 0; i < 100 && !out.includes('inicial'); i++) await sleep(200)
-  const code = /inicial: (\w+)/.exec(out)?.[1]; assert.ok(code, out)
-  await assert.rejects(api('/projects'), /Sign in/)
-  await assert.rejects(api('/setup', 'POST', { name: 'admin', password: 'una-clave-larga', code: 'nope' }), /setup code/)
-  await api('/setup', 'POST', { name: 'admin', password: 'una-clave-larga', code })
-})
-after(async () => {
-  for (const p of await api('/projects').catch(() => [])) await api(`/projects/${p.id}`, 'DELETE', { confirm: p.name }).catch(e => console.error(e))
-  srv?.kill(); tg.close(); tg.closeAllConnections(); execFileSync('docker', ['rm', '-fv', `${PREFIX}-edge`])
-  const left = execFileSync('docker', ['ps', '-aq', '--filter', `name=${PREFIX}-`]).toString() + execFileSync('docker', ['volume', 'ls', '-q', '--filter', `name=${PREFIX}-vol`]).toString()
-  execFileSync('docker', ['network', 'rm', `${PREFIX}-core`]); execFileSync('docker', ['volume', 'rm', '-f', `${PREFIX}-edge-data`])
-  fs.rmSync(dir, { recursive: true, force: true }); assert.equal(left, '', 'quedaron recursos sin borrar')
-})
+process.env.E2E_N = '1'
+const { api, app, backup, dir, repo, PREFIX, EDGE, PANEL, TG, alerts, fakes, done, getCookie, git, hit, inside, restore } = await import('./harness.ts')
 
 test('flujos en paralelo', { concurrency: 10 }, async t => {
   await Promise.all([
@@ -63,7 +25,7 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
       // Datos
       await api(`/services/${pg}/sql`, 'POST', { query: `create table "Ho""la"(id int, t text); insert into "Ho""la" values (1, E'a,"b"\\nc'), (2, null)` })
       assert.deepEqual(await api(`/services/${pg}/tables`), [{ schema: 'public', name: 'Ho"la' }])
-      assert.deepEqual((await api(`/services/${pg}/rows?schema=public&table=${encodeURIComponent('Ho"la')}`)).rows, [['1', 'a,"b"\nc'], ['2', 'NULL']])
+      assert.deepEqual((await api(`/services/${pg}/rows?schema=public&table=${encodeURIComponent('Ho"la')}`)).rows, [['1', 'a,"b"\nc'], ['2', null]])
       // Un push se despliega solo y el tráfico no se corta
       let fails = 0, stop = false, n = 0
       const load = (async () => { while (!stop) { n++; await hit(domain).then(x => { if (x.status !== 200) fails++ }, () => fails++); await sleep(20) } })()
@@ -105,10 +67,10 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
     t.test('bucket', async () => {
       const p = await api('/projects', 'POST', { create: { type: 'bucket' }, deploy: true }), [s] = p.created
       assert.equal((await done(s, p.deployed[0])).status, 'ACTIVE')
-      const put = await fetch(`http://127.0.0.1:${PANEL}/api/services/${s}/files?path=${encodeURIComponent('fotos/ñandú 1.txt')}&type=text/plain`, { method: 'PUT', headers: { cookie, 'content-type': 'application/octet-stream' }, body: 'hola bucket' }); assert.equal(put.status, 200, await put.text())
+      const put = await fetch(`http://127.0.0.1:${PANEL}/api/services/${s}/files?path=${encodeURIComponent('fotos/ñandú 1.txt')}&type=text/plain`, { method: 'PUT', headers: { cookie: getCookie(), 'content-type': 'application/octet-stream' }, body: 'hola bucket' }); assert.equal(put.status, 200, await put.text())
       assert.deepEqual((await api(`/services/${s}/files?path=`)).map((f: any) => [f.name, f.dir]), [['fotos', true]])
       const [f] = await api(`/services/${s}/files?path=fotos`); assert.equal(f.name, 'ñandú 1.txt'); assert.equal(f.size, 11)
-      const g = await fetch(`http://127.0.0.1:${PANEL}/api/services/${s}/file?path=${encodeURIComponent('fotos/ñandú 1.txt')}`, { headers: { cookie } }); assert.equal(await g.text(), 'hola bucket')
+      const g = await fetch(`http://127.0.0.1:${PANEL}/api/services/${s}/file?path=${encodeURIComponent('fotos/ñandú 1.txt')}`, { headers: { cookie: getCookie() } }); assert.equal(await g.text(), 'hola bucket')
       const v = await api(`/services/${s}/resolved`), host = v.ANDEN_PUBLIC_DOMAIN
       assert.equal((await hit(host, `/${v.BUCKET}/fotos/`)).status, 403)
       const s3 = execFileSync('curl', ['-s', '--noproxy', '*', '--aws-sigv4', 'aws:amz:us-east-1:s3', '--user', `${v.AWS_ACCESS_KEY_ID}:${v.AWS_SECRET_ACCESS_KEY}`, '--resolve', `${host}:${EDGE}:127.0.0.1`, `http://${host}:${EDGE}/${v.BUCKET}?list-type=2`]).toString(); assert.match(s3, /fotos\//)
@@ -159,7 +121,7 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
       inside(w, 'mkdir /datos/x; echo hola > /datos/x/.oculto; chown 101 /datos/x/.oculto'); const v = await backup(w); inside(w, 'rm -r /datos/x; echo nuevo > /datos/nuevo'); await restore(v, 'nginx')
       assert.equal(inside(w, 'cat /datos/x/.oculto; stat -c %u /datos/x/.oculto; ls -A /datos'), 'hola\n101\nx')
       // La copia del panel se abre con openssl, sin Andén
-      const enc = path.join(dir, 'panel.enc'); fs.writeFileSync(enc, Buffer.from(await (await fetch(`http://127.0.0.1:${PANEL}/api/system/panel-backup`, { headers: { cookie } })).arrayBuffer()))
+      const enc = path.join(dir, 'panel.enc'); fs.writeFileSync(enc, Buffer.from(await (await fetch(`http://127.0.0.1:${PANEL}/api/system/panel-backup`, { headers: { cookie: getCookie() } })).arrayBuffer()))
       const files = execFileSync('sh', ['-c', `openssl enc -d -aes-256-cbc -pbkdf2 -pass pass:$C -in ${enc} | tar -tz`], { env: { ...process.env, C: (await api('/system/recovery')).code } }).toString(); assert.match(files, /anden\.db\nsecret\.key/)
       await api('/system/backups', 'PUT', { s3: null })
     }),
@@ -181,7 +143,7 @@ test('flujos en paralelo', { concurrency: 10 }, async t => {
       const { deployed: [d] } = await api(`/envs/${p.env}/deploy`, 'POST'); assert.equal((await done(s, d)).status, 'ACTIVE')
       const box = await api(`/envs/${p.env}/services`, 'POST', { create: { type: 'image', image: 'nginx:alpine' }, deploy: true }); await done(box.created[0], box.deployed[0])
       const { WebSocket } = await import('ws')
-      const talk = (path: string, origin: string | undefined, want: RegExp, send?: string) => new Promise<boolean>(ok => { const w = new WebSocket(`ws://127.0.0.1:${PANEL}/ws${path}`, { headers: { cookie, ...(origin ? { origin } : {}) } }); let b = ''; const t = setTimeout(() => { w.terminate(); ok(false) }, 4000); w.on('message', m => { b += m; if (send) { w.send(JSON.stringify({ d: send })); send = undefined } if (want.test(b)) { clearTimeout(t); w.terminate(); ok(true) } }); w.on('error', () => { clearTimeout(t); ok(false) }) })
+      const talk = (path: string, origin: string | undefined, want: RegExp, send?: string) => new Promise<boolean>(ok => { const w = new WebSocket(`ws://127.0.0.1:${PANEL}/ws${path}`, { headers: { cookie: getCookie(), ...(origin ? { origin } : {}) } }); let b = ''; const t = setTimeout(() => { w.terminate(); ok(false) }, 4000); w.on('message', m => { b += m; if (send) { w.send(JSON.stringify({ d: send })); send = undefined } if (want.test(b)) { clearTimeout(t); w.terminate(); ok(true) } }); w.on('error', () => { clearTimeout(t); ok(false) }) })
       const good = `http://127.0.0.1:${PANEL}`
       assert.equal(await talk(`/console/${box.created[0]}`, good, /res-42/, 'echo res-$((40+2))\n'), true)
       assert.equal(await talk(`/console/${box.created[0]}`, 'http://malo.example', /./), false); assert.equal(await talk(`/console/${box.created[0]}`, undefined, /./), false)

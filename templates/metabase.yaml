@@ -10,8 +10,10 @@ services:
     port: 3000
     domain: true
     healthPath: /api/health
-    healthTimeout: 400
+    healthTimeout: 900
     vars:
+      MB_SESSION_SECRET_KEY: ${{secret(32)}}
+      MB_ENCRYPTION_SECRET_KEY: ${{secret(32)}}
       MB_DB_TYPE: postgres
       MB_DB_HOST: ${{Postgres.PGHOST}}
       MB_DB_PORT: ${{Postgres.PGPORT}}

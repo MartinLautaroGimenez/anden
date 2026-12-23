@@ -34,9 +34,17 @@ Los archivos resultantes (`anden.db` y `secret.key`) van en el volumen `anden_da
 
 Instalá con `git clone`: Andén avisa cuando hay una versión nueva y se actualiza desde *Server Settings → Updates*, a mano o automáticamente. Las apps siguen funcionando durante el proceso. Si la versión nueva no compila o no arranca, vuelve la anterior. A mano: `git pull && docker compose up -d --build`. Con actualización automática, quien pueda escribir en la rama del repositorio controla el servidor.
 
+## GitHub y previews
+
+*Server Settings → GitHub → Connect GitHub* crea una GitHub App privada en tu cuenta. Cada push a la rama conectada se despliega solo. En *Project Settings* podés activar un entorno temporal por cada pull request, con URL propia y bases vacías; los pull requests de forks se ignoran porque podrían leer tus variables.
+
+## Mudarse desde Railway
+
+*New → Import from Railway* copia servicios, variables, referencias y, si querés, los datos de Postgres. Sólo lee de Railway. Los servicios quedan listos sin arrancar, para que nada corra dos veces. No se copian: archivos de volúmenes, buckets, funciones ni datos de MySQL, Redis y MongoDB; el informe final indica qué revisar.
+
 ## Templates
 
-Cada archivo de `templates/` es un template. `${{secret(32)}}` genera una clave, `${{Servicio.VARIABLE}}` conecta servicios y `use:` incluye otro template.
+Cada archivo de `templates/` es un template. `${{secret(32)}}` genera una clave, `${{Servicio.VARIABLE}}` conecta servicios y `use:` incluye otro template, `files:` agrega archivos de configuración y `tcp:` publica un puerto.
 
 ## Desarrollo
 

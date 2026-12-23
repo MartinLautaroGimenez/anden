@@ -5,7 +5,7 @@ import YAML from 'yaml'
 import { ROOT, TCP_PORTS } from './config.ts'
 import * as db from './db.ts'
 import { bad, baseConfig, checkSource, generatedDomain, randomName, renameRefs, slug } from './model.ts'
-import type { Config, Kind, TemplateView } from './types.ts'
+import type { Config, Env, Kind, Service, TemplateView } from './types.ts'
 
 const DEFAULT_FN = `// index.tsx (Bun runtime)
 import { Hono } from "hono@4";
@@ -22,7 +22,7 @@ Bun.serve({
   fetch: app.fetch,
 });
 `
-interface TplService { use?: string; name: string; kind?: Kind; icon?: string; image: string; port?: number; domain?: boolean; args?: string[]; volumes?: Config['volumes']; vars?: Record<string, string>; healthPath?: string; healthTimeout?: number }
+interface TplService { use?: string; name: string; kind?: Kind; icon?: string; image: string; port?: number; domain?: boolean; args?: string[]; volumes?: Config['volumes']; vars?: Record<string, string>; healthPath?: string; healthTimeout?: number; start?: string; files?: Config['files']; tcp?: number }
 interface Tpl { id: string; name: string; description: string; icon: string; category: string; services: TplService[] }
 
 const ORDER = ['postgres', 'mysql', 'n8n', 'mongo', 'redis']
@@ -54,6 +54,19 @@ function place(envId: string): { x: number; y: number } {
   const s = db.services(envId)
   for (let i = 0; ; i++) { const x = (i % 3) * 340, y = Math.floor(i / 3) * 260; if (!s.some(o => Math.abs(o.x - x) < 300 && Math.abs(o.y - y) < 220)) return { x, y } }
 }
+
+/** Copia los servicios de un entorno a uno nuevo, con dominios y puertos propios y volúmenes vacíos. `map` devuelve null para saltear. */
+export function copyEnv(src: Env, name: string, o: { pr?: Env['pr']; map?: (s: Service) => Config | null } = {}): string {
+  return db.tx(() => {
+    const id = db.insertEnv(src.project_id, name, src.shared, o.pr)
+    for (const s of db.services(src.id)) {
+      const c = o.map ? o.map(s) : s.config; if (!c) continue
+      db.insertService({ env_id: id, name: s.name, kind: s.kind, icon: s.icon, x: s.x, y: s.y, grp: s.grp, config: { ...c, domains: c.domains.length ? [generatedDomain(s.name, name, takenDomains())] : [], tcp: c.tcp && { ...c.tcp, hostPort: freeTcpPort() } } })
+    }
+    return id
+  })
+}
+const JWT = (role: string, key: string) => { const b = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url'), t = Math.floor(Date.now() / 1000), h = `${b({ alg: 'HS256', typ: 'JWT' })}.${b({ role, iss: 'supabase', iat: t, exp: t + 10 * 365 * 86400 })}`; return `${h}.${crypto.createHmac('sha256', key).update(h).digest('base64url')}` }
 
 export function createFrom(envId: string, b: any): string[] {
   const e = db.env(envId) ?? bad('Environment not found')
@@ -91,16 +104,17 @@ export function createFrom(envId: string, b: any): string[] {
       const all = templates(), t = all.find(x => x.id === b.id) ?? bad('Template not found')
       const list = t.services.flatMap(s => s.use ? all.find(x => x.id === s.use)?.services ?? bad(`Template ${s.use} not found`) : [s])
       return db.tx(() => {
-        const names = new Map<string, string>(), out: string[] = []
+        const names = new Map<string, string>(), out: string[] = [], jwtKey = secret(48), grp = list.length > 3 ? t.name : null
         for (const s of list) {
           const id = add(s.name, s.kind ?? 'image', s.icon ?? 'docker', baseConfig(checkSource({ type: 'image', image: s.image })))
           const svc = db.service(id)!
           names.set(s.name, svc.name)
-          const fill = (v: unknown) => { let r = String(v).replace(/\$\{\{\s*secret\((\d+)\)\s*\}\}/g, (_, n) => secret(Math.min(128, Number(n)))); for (const [a, z] of names) r = renameRefs(r, a, z); return r }
+          const fill = (v: unknown) => { let r = String(v).replace(/\$\{\{\s*secret\((\d+)\)\s*\}\}/g, (_, n) => secret(Math.min(128, Number(n)))).replace(/\$\{\{\s*jwt\((\w*)\)\s*\}\}/g, (_, role) => role ? JWT(role, jwtKey) : jwtKey); for (const [a, z] of names) r = renameRefs(r, a, z); return r }
           db.saveConfig(id, {
-            ...svc.config, port: s.port ?? null, args: (s.args ?? []).map(fill), volumes: s.volumes ?? [], healthPath: s.healthPath ?? '', healthTimeout: s.healthTimeout ?? 120,
+            ...svc.config, port: s.port ?? null, args: (s.args ?? []).map(fill), start: s.start ?? '', tcp: s.tcp ? { port: s.tcp, hostPort: freeTcpPort() } : null, files: (s.files ?? []).map(f => ({ path: f.path, content: fill(f.content) })), volumes: s.volumes ?? [], healthPath: s.healthPath ?? '', healthTimeout: s.healthTimeout ?? 120,
             domains: s.domain ? domain(svc.name) : [], vars: Object.fromEntries(Object.entries(s.vars ?? {}).map(([k, v]) => [k, fill(v)])),
           })
+          if (grp) db.run('UPDATE services SET grp=? WHERE id=?', grp, id)
           out.push(id)
         }
         return out

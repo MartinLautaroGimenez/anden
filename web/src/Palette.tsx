@@ -30,7 +30,7 @@ export function Palette({ server, project, onCreate }: { server: ServerInfo; pro
       { key: 'function', icon: <FnIcon size={I} />, label: 'Function', run: () => make({ type: 'function' }, false) },
       { key: 'bucket', icon: <BucketIcon size={I} />, label: 'Bucket', run: () => make({ type: 'bucket' }, false) },
       { key: 'sandbox', icon: <Box size={I} strokeWidth={sw} />, label: 'Sandbox', run: () => make({ type: 'sandbox' }, true) },
-      ...(project ? [] : [{ key: 'empty', icon: <SquareTerminal size={I} strokeWidth={sw} />, label: 'Empty Project', run: () => make({ type: 'empty' }, false) }]),
+      ...(project ? [] : [{ key: 'railway', icon: <Icon name="railway" size={I} mono />, label: 'Import from Railway', run: () => go('/import') }, { key: 'empty', icon: <SquareTerminal size={I} strokeWidth={sw} />, label: 'Empty Project', run: () => make({ type: 'empty' }, false) }]),
     ]
     rows = looksRepo(t) ? [repoRow(t)] : !t ? all : [...all.filter(r => r.label.toLowerCase().includes(low)), ...(tpl.data ?? []).filter(x => `${x.name} ${x.description}`.toLowerCase().includes(low)).map(x => ({ key: `t${x.id}`, icon: <Icon name={x.icon} size={I} />, label: x.name, sub: x.description, run: () => make({ type: 'template', id: x.id }, true) }))]
   } else if (view === 'website') rows = [

@@ -31,12 +31,16 @@ export interface Config {
   restart: 'on-failure' | 'always' | 'no'
   autoDeploy: boolean
   waitCi: boolean
+  /** Archivos de configuración que se copian al contenedor. */
+  files: { path: string; content: string }[]
+  /** Minutos sin visitas antes de detenerse; 0 = nunca. */
+  sleep: number
 }
 export type Status = 'QUEUED' | 'BUILDING' | 'DEPLOYING' | 'ACTIVE' | 'COMPLETED' | 'FAILED' | 'CRASHED' | 'REMOVED' | 'SKIPPED'
 export type Kind = 'repo' | 'image' | 'database' | 'function' | 'bucket' | 'sandbox'
-export interface Project { id: string; name: string; created: number }
-export interface Env { n: number; id: string; project_id: string; name: string; shared: Record<string, string> }
-export interface Service { id: string; env_id: string; name: string; kind: Kind; icon: string; x: number; y: number; config: Config; deployed: Config | null; token: string; created: number }
+export interface Project { id: string; name: string; created: number; previews: { on: boolean; skip: string[] } }
+export interface Env { n: number; id: string; project_id: string; name: string; shared: Record<string, string>; pr: { repo: string; number: number } | null }
+export interface Service { id: string; env_id: string; grp: string | null; name: string; kind: Kind; icon: string; x: number; y: number; config: Config; deployed: Config | null; token: string; created: number }
 export interface Deployment { id: string; service_id: string; status: Status; message: string; via: string; sha: string | null; author: string | null; image: string | null; containers: string[]; port: number | null; config: Config; error: string | null; created: number; finished: number | null }
 export interface Change { service: string; name: string; field: string; type: 'new' | 'edit' }
 /** Lo que recibe el panel por cada servicio. */

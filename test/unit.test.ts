@@ -4,8 +4,8 @@ import { Resolver, applyPatch, baseConfig, cronMatches, deployOrder, needsBuild,
 import { watchMatches } from '../server/build.ts'
 import type { Service } from '../server/types.ts'
 
-const svc = (id: string, name: string, vars: Record<string, string>): Service => ({ id, name, env_id: 'e', kind: 'image', icon: '', x: 0, y: 0, token: '', created: 0, deployed: null, config: baseConfig({ type: 'image', image: 'x' }, { vars }) })
-const env = { n: 1, id: 'e', project_id: 'p', name: 'production', shared: { REGION: 'ar' } }
+const svc = (id: string, name: string, vars: Record<string, string>): Service => ({ id, name, env_id: 'e', grp: null, kind: 'image', icon: '', x: 0, y: 0, token: '', created: 0, deployed: null, config: baseConfig({ type: 'image', image: 'x' }, { vars }) })
+const env = { n: 1, id: 'e', project_id: 'p', name: 'production', shared: { REGION: 'ar' }, pr: null }
 
 test('resuelve referencias entre servicios, compartidas y anidadas', () => {
   const db = svc('1', 'My DB', { PASS: 'a$b', URL: 'pg://u:${{PASS}}@${{ANDEN_PRIVATE_DOMAIN}}' }), app = svc('2', 'app', { DATABASE_URL: '${{My DB.URL}}', R: '${{ shared.REGION }}' })

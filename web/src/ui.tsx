@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Boxes, Box, Braces, Check, ChevronDown, Copy, MoreVertical, Upload, X } from 'lucide-react'
-import { siDocker, siGithub, siGrafana, siMetabase, siMongodb, siMysql, siN8n, siNodered, siPostgresql, siRedis, siUptimekuma, siWordpress, type SimpleIcon } from 'simple-icons'
+import { siDirectus, siDocker, siEclipsemosquitto, siGhost, siGithub, siHomeassistant, siRailway, siSupabase, siGrafana, siMetabase, siMongodb, siMysql, siN8n, siNodered, siPostgresql, siRedis, siUptimekuma, siWordpress, type SimpleIcon } from 'simple-icons'
 import { copy } from './api.ts'
 
 const BRAND: Record<string, [SimpleIcon, string]> = {
   github: [siGithub, '#fff'], docker: [siDocker, '#c9c7d3'], postgres: [siPostgresql, '#6ba3d6'], redis: [siRedis, '#ff4438'], mysql: [siMysql, '#4d9fc0'], mongo: [siMongodb, '#4faa41'],
   n8n: [siN8n, '#ea4b71'], wordpress: [siWordpress, '#5aa7cf'], uptimekuma: [siUptimekuma, '#5cdd8b'], metabase: [siMetabase, '#509ee3'], grafana: [siGrafana, '#f46800'], nodered: [siNodered, '#c0403f'],
+  supabase: [siSupabase, '#3fcf8e'], ghost: [siGhost, '#e8e6f0'], directus: [siDirectus, '#a78bff'], mosquitto: [siEclipsemosquitto, '#5b8fd9'], homeassistant: [siHomeassistant, '#41bdf5'], railway: [siRailway, '#fff'],
 }
 export const FnIcon = ({ size = 20 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden><rect x="3" y="3" width="18" height="18" rx="2.5" /><path d="M15 7.5c-2-.6-3 .4-3.2 2L11 15c-.2 1.500-1 2-2.500 1.600M9 11.500h5" /></svg>
 export const BucketIcon = ({ size = 20 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14M6.500 10l1 9.500a1.500 1.500 0 0 0 1.500 1.500h6a1.500 1.500 0 0 0 1.500-1.500l1-9.500" /></svg>

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DATA, GIT_PROTOCOLS, RAILPACK_VERSION } from './config.ts'
-import { setting } from './db.ts'
+import { tokenFor } from './github.ts'
 import type { Config } from './types.ts'
 
 type Log = (s: string) => void
@@ -21,22 +21,22 @@ function sh(cmd: string, args: string[], o: { cwd?: string; env?: Record<string,
 }
 
 /** El token viaja por variables de entorno: no aparece en la URL, en argv ni en los logs. */
-export function gitEnv(repo: string): Record<string, string> {
+export async function gitEnv(repo: string): Promise<Record<string, string>> {
   const e: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: GIT_PROTOCOLS }
-  const token = setting('github_token')
-  if (token && repo.startsWith('https://github.com/')) Object.assign(e, {
+  const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(\.git)?$/.exec(repo), token = m && await tokenFor(m[1])
+  if (token) Object.assign(e, {
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
     GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
   })
   return e
 }
 export async function remoteHead(repo: string, branch: string): Promise<string | null> {
-  const out = await sh('git', ['ls-remote', '--', repo, branch ? `refs/heads/${branch}` : 'HEAD'], { env: gitEnv(repo), timeout: 30_000 })
+  const out = await sh('git', ['ls-remote', '--', repo, branch ? `refs/heads/${branch}` : 'HEAD'], { env: await gitEnv(repo), timeout: 30_000 })
   return out.split(/\s/)[0] || null
 }
 export interface Checkout { dir: string; sha: string | null; message: string | null; author: string | null; changed: string[] | null }
 export async function clone(repo: string, branch: string, prev: string | null, log: Log): Promise<Checkout> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-src-')), env = gitEnv(repo)
+  const env = await gitEnv(repo), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anden-src-'))
   try {
     log(`Cloning ${repo}${branch ? ` (${branch})` : ''}\n`)
     await sh('git', ['clone', '--quiet', '--depth', '50', '--single-branch', ...(branch ? ['--branch', branch] : []), '--', repo, dir], { env, timeout: 300_000 })

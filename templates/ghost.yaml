@@ -1,0 +1,21 @@
+name: Ghost
+description: Publishing platform with MySQL
+icon: ghost
+category: CMS
+services:
+  - use: mysql
+  - name: Ghost
+    icon: ghost
+    image: ghost:6-alpine
+    port: 2368
+    domain: true
+    healthTimeout: 300
+    volumes: [{ name: ghost-content, mount: /var/lib/ghost/content }]
+    vars:
+      url: ${{ANDEN_PUBLIC_URL}}
+      server__host: 0.0.0.0
+      database__client: mysql
+      database__connection__host: ${{MySQL.ANDEN_PRIVATE_DOMAIN}}
+      database__connection__user: root
+      database__connection__password: ${{MySQL.MYSQL_ROOT_PASSWORD}}
+      database__connection__database: ghost

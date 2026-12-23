@@ -16,6 +16,20 @@ export const useToasts = () => useSyncExternalStore(f => { subs.add(f); return (
 /** Ejecuta una acción mostrando el error si falla. */
 export async function act<T>(fn: () => Promise<T>, ok?: string): Promise<T | undefined> { try { const r = await fn(); if (ok) toast(ok); return r } catch (e) { toast((e as Error).message, true) } }
 
+/* Deshacer y rehacer: cada paso guarda cómo volver. Se vacía al cambiar de entorno. */
+interface Step { undo: () => Promise<unknown>; redo: () => Promise<unknown> }
+let hist: { back: Step[]; fwd: Step[] } = { back: [], fwd: [] }, moving = false; const hsubs = new Set<() => void>()
+const setHist = (h: typeof hist) => { hist = h; hsubs.forEach(f => f()) }
+export const record = (s: Step) => setHist({ back: [...hist.back, s].slice(-60), fwd: [] })
+export const clearHistory = () => setHist({ back: [], fwd: [] })
+export const useHistory = () => useSyncExternalStore(f => { hsubs.add(f); return () => { hsubs.delete(f) } }, () => hist)
+export async function travel(dir: 'undo' | 'redo', reload: () => Promise<void>) {
+  const s = (dir === 'undo' ? hist.back : hist.fwd).at(-1); if (!s || moving) return
+  moving = true
+  if (await act(async () => { await s[dir](); return true })) setHist(dir === 'undo' ? { back: hist.back.slice(0, -1), fwd: [...hist.fwd, s] } : { back: [...hist.back, s], fwd: hist.fwd.slice(0, -1) })
+  moving = false; await reload()
+}
+
 /* Rutas */
 export const go = (p: string, replace = false) => { if (p === location.pathname) return; history[replace ? 'replaceState' : 'pushState'](null, '', p); window.dispatchEvent(new Event('popstate')) }
 export const usePath = () => useSyncExternalStore(f => { window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f) }, () => location.pathname)
@@ -32,7 +46,7 @@ export function usePoll<T>(path: string | null, ms = 0): { data: T | null; error
   useEffect(() => { void reload(); if (!ms) return; const t = setInterval(() => { if (!document.hidden) void reload() }, ms); return () => clearInterval(t) }, [reload, ms])
   return { data: s.path === path ? s.data : null, error: s.path === path ? s.error : '', reload }
 }
-export interface ServerInfo { cpus: number; memMb: number; baseDomain: string; scheme: string; port: string; tcpHost: string; github: string | null; webhookSecret: string; webhookUrl: string }
+export interface ServerInfo { cpus: number; memMb: number; baseDomain: string; scheme: string; port: string; tcpHost: string; github: string | null; githubApp: string | null; webhookSecret: string; webhookUrl: string }
 export interface Ctx { env: EnvView; reload: () => Promise<void>; server: ServerInfo }
 export const ws = (p: string) => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws${p}`)
 export const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); for (const [n, u] of [[86400, 'day'], [3600, 'hour'], [60, 'minute']] as const) if (s >= n) { const x = Math.floor(s / n); return `${x} ${u}${x > 1 ? 's' : ''} ago` } return 'just now' }

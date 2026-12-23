@@ -12,10 +12,15 @@ import * as cfg from './config.ts'
 import * as db from './db.ts'
 import * as engine from './engine.ts'
 import { docker, exec, logs } from './docker.ts'
+import * as github from './github.ts'
+import * as previews from './previews.ts'
+import * as railway from './railway.ts'
+import * as data from './data.ts'
+import { running } from './data.ts'
 import * as system from './system.ts'
 import * as totp from './totp.ts'
 import { uploadFile } from './build.ts'
-import { checkName, createFrom, freeTcpPort, takenDomains, templateViews } from './create.ts'
+import { checkName, copyEnv, createFrom, freeTcpPort, takenDomains, templateViews } from './create.ts'
 import { Resolver, applyPatch, bad, diff, generatedDomain, isVarName, providedVars, randomName, references, renameRefs, slug } from './model.ts'
 import type { EnvView, Service, ServiceView } from './types.ts'
 
@@ -131,10 +136,10 @@ function view(s: Service, projectName: string, envName: string): ServiceView {
   const busy = latest && ['QUEUED', 'BUILDING', 'DEPLOYING', 'FAILED'].includes(latest.status)
   return { ...rest, isNew: !deployed, slug: slug(s.name), live: !!live, status: busy ? latest.status : live?.status ?? latest?.status ?? 'NEW', provided: providedVars(s, projectName, envName), latest: latest ? { id: latest.id, status: latest.status, error: latest.error } : null }
 }
-app.get('/api/projects', async () => db.projects().map(p => ({ ...p, envs: db.envs(p.id).map(e => ({ id: e.id, name: e.name })), services: db.envs(p.id).slice(0, 1).flatMap(e => db.services(e.id).map(s => ({ name: s.name, icon: s.icon, status: view(s, '', '').status }))) })))
+app.get('/api/projects', async () => db.projects().map(p => ({ ...p, envs: db.envs(p.id).map(e => ({ id: e.id, name: e.name, pr: e.pr })), services: db.envs(p.id).slice(0, 1).flatMap(e => db.services(e.id).map(s => ({ name: s.name, icon: s.icon, status: view(s, '', '').status }))) })))
 app.post('/api/projects', async r => {
   const id = db.newId(), b = r.body as any
-  db.run('INSERT INTO projects VALUES(?,?,?)', id, b.name ? title(b.name) : randomName(), Date.now())
+  db.insertProject(id, b.name ? title(b.name) : randomName())
   const envId = db.insertEnv(id, 'production')
   let created: string[]
   try { created = createFrom(envId, b.create ?? { type: 'empty' }) } catch (e) { db.run('DELETE FROM projects WHERE id=?', id); throw e }
@@ -142,7 +147,15 @@ app.post('/api/projects', async r => {
   const deployed = b.deploy ? engine.deployEnv(envId) : []
   return { id, env: envId, created, deployed }
 })
-app.patch('/api/projects/:id', async r => { db.run('UPDATE projects SET name=? WHERE id=?', title((r.body as any).name), params(r).id); return { ok: true } })
+app.patch('/api/projects/:id', async r => {
+  const p = db.project(params(r).id) ?? missing('Project'), b = r.body as any
+  if (b.name !== undefined) db.run('UPDATE projects SET name=? WHERE id=?', title(b.name), p.id)
+  if (b.previews !== undefined) {
+    db.savePreviews(p.id, { on: !!b.previews, skip: [] })
+    if (b.previews) void previews.tick(); else for (const e of db.envs(p.id)) if (e.pr) await engine.destroyEnv(e)
+  }
+  return { ok: true }
+})
 app.delete('/api/projects/:id', async r => {
   const p = db.project(params(r).id) ?? missing('Project')
   if ((r.body as any)?.confirm !== p.name) bad('Type the project name to confirm')
@@ -154,11 +167,7 @@ app.post('/api/projects/:id/envs', async r => {
   if (db.envs(p.id).some(e => slug(e.name) === slug(n))) bad('There is already an environment with that name')
   const src = from ? db.env(from) : null
   if (src && src.project_id !== p.id) bad('Environment not found')
-  const id = db.insertEnv(p.id, n, src?.shared)
-  for (const s of src ? db.services(src.id) : []) {
-    const domains = s.config.domains.length ? [generatedDomain(s.name, n, takenDomains())] : []
-    db.insertService({ env_id: id, name: s.name, kind: s.kind, icon: s.icon, x: s.x, y: s.y, config: { ...s.config, domains, tcp: s.config.tcp && { ...s.config.tcp, hostPort: freeTcpPort() } } })
-  }
+  const id = src ? copyEnv(src, n) : db.insertEnv(p.id, n)
   return { id }
 })
 app.get('/api/envs/:id', async (r): Promise<EnvView> => {
@@ -167,14 +176,14 @@ app.get('/api/envs/:id', async (r): Promise<EnvView> => {
 })
 app.delete('/api/envs/:id', async r => {
   const e = env(r)
-  if (db.envs(e.project_id).length < 2) bad('A project needs at least one environment')
+  if (!e.pr && db.envs(e.project_id).filter(x => !x.pr).length < 2) bad('A project needs at least one environment')
   if ((r.body as any)?.confirm !== e.name) bad('Type the environment name to confirm')
-  await engine.destroyEnv(e); return { ok: true }
+  previews.dismiss(e); await engine.destroyEnv(e); return { ok: true }
 })
 app.put('/api/envs/:id/shared', async r => {
   const e = env(r), o: Record<string, string> = {}
   for (const [k, v] of Object.entries((r.body as any).vars ?? {})) { if (!isVarName(k) || typeof v !== 'string') bad(`Invalid variable: ${k}`); o[k] = v as string }
-  db.run('UPDATE envs SET shared=? WHERE id=?', db.encrypt(JSON.stringify(o)), e.id); return { ok: true }
+  db.saveShared(e.id, o); return { ok: true }
 })
 app.post('/api/envs/:id/services', async r => { const e = env(r), b = r.body as any, created = createFrom(e.id, b.create); return { created, deployed: b.deploy ? engine.deployEnv(e.id, created) : [] } })
 app.post('/api/envs/:id/deploy', async r => ({ deployed: engine.deployEnv(env(r).id) }))
@@ -187,12 +196,13 @@ app.post('/api/envs/:id/discard', async r => {
 app.patch('/api/services/:id', async r => {
   const s = svc(r), b = r.body as any
   if (b.x !== undefined && Number.isFinite(b.x) && Number.isFinite(b.y)) db.run('UPDATE services SET x=?, y=? WHERE id=?', b.x, b.y, s.id)
+  if (b.group !== undefined) db.run('UPDATE services SET grp=? WHERE id=?', b.group === null ? null : title(b.group), s.id)
   if (b.name !== undefined) {
     const n = checkName(s.env_id, b.name, s.id)
     db.tx(() => {
       for (const o of db.services(s.env_id)) for (const key of ['config', 'deployed'] as const) {
         const c = o[key]; if (!c) continue
-        const next = { ...c, vars: Object.fromEntries(Object.entries(c.vars).map(([k, v]) => [k, renameRefs(v, s.name, n)])), args: c.args.map(a => renameRefs(a, s.name, n)) }
+        const next = { ...c, vars: Object.fromEntries(Object.entries(c.vars).map(([k, v]) => [k, renameRefs(v, s.name, n)])), args: c.args.map(a => renameRefs(a, s.name, n)), files: c.files.map(f => ({ ...f, content: renameRefs(f.content, s.name, n) })) }
         ;(key === 'config' ? db.saveConfig : db.saveDeployed)(o.id, next)
       }
       db.run('UPDATE services SET name=? WHERE id=?', n, s.id)
@@ -248,43 +258,8 @@ app.post('/api/upload/:id', { bodyLimit: 500e6 }, async r => {
 })
 
 /* ---------- Bases de datos ---------- */
-const running = (s: Service) => { const d = db.liveDeployment(s.id); return d?.status === 'ACTIVE' && d.containers[0] ? d : bad('The service is not running') }
-function csv(t: string): string[][] {
-  const rows: string[][] = []; let row: string[] = [], cur = '', q = false
-  for (let i = 0; i < t.length; i++) {
-    const ch = t[i]
-    if (q) { if (ch === '"') { if (t[i + 1] === '"') { cur += '"'; i++ } else q = false } else cur += ch }
-    else if (ch === '"') q = true
-    else if (ch === ',') { row.push(cur); cur = '' }
-    else if (ch === '\n') { row.push(cur); rows.push(row); row = []; cur = '' }
-    else cur += ch
-  }
-  return rows
-}
-async function sql(s: Service, q: string, write = false): Promise<{ columns: string[]; rows: string[][] }> {
-  const c = running(s).containers[0]
-  let r: Awaited<ReturnType<typeof exec>>, rows: string[][]
-  if (s.icon === 'postgres') {
-    r = await exec(c, ['sh', '-c', 'psql -X -q -v ON_ERROR_STOP=1 --csv -P null=NULL -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$Q"'], { env: [`Q=${q}`, `PGOPTIONS=-c statement_timeout=30000${write ? '' : ' -c default_transaction_read_only=on'}`], max: 5e6 })
-    rows = csv(String(r.out))
-  } else if (s.icon === 'mysql') {
-    r = await exec(c, ['sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --batch -h 127.0.0.1 -u root "$MYSQL_DATABASE" -e "$Q"'], { env: [`Q=${write ? '' : 'SET SESSION TRANSACTION READ ONLY; '}${q}`], max: 5e6 })
-    const un = (x: string) => x.replace(/\\([ntr0\\])/g, (_, k) => ({ n: '\n', t: '\t', r: '\r', 0: '\0', '\\': '\\' } as any)[k])
-    rows = String(r.out).split('\n').slice(0, -1).map(l => l.split('\t').map(un))
-  } else return bad('Data browsing is available for PostgreSQL and MySQL')
-  if (r.code) bad(r.err.trim() || 'The query failed')
-  return { columns: rows[0] ?? [], rows: rows.slice(1, 501) }
-}
-const quote = (s: Service, n: string) => { if (n.includes('\0') || n.length > 128) bad('Invalid table'); return s.icon === 'mysql' ? `\`${n.replaceAll('`', '``')}\`` : `"${n.replaceAll('"', '""')}"` }
-app.get('/api/services/:id/tables', async r => {
-  const s = svc(r)
-  return (await sql(s, `SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema ${s.icon === 'mysql' ? '= DATABASE()' : "NOT IN ('pg_catalog','information_schema')"} ORDER BY 1,2`)).rows.map(([schema, name]) => ({ schema, name }))
-})
-app.get('/api/services/:id/rows', async r => {
-  const s = svc(r), q = r.query as any
-  return sql(s, `SELECT * FROM ${quote(s, String(q.schema))}.${quote(s, String(q.table))} LIMIT 100 OFFSET ${Math.max(0, Math.floor(Number(q.offset)) || 0)}`)
-})
-app.post('/api/services/:id/sql', async r => { const { query } = r.body as any; if (typeof query !== 'string' || !query.trim() || query.length > 50_000) bad('Write a query'); return sql(svc(r), query, true) })
+data.routes(app)
+railway.routes(app)
 
 /* ---------- Buckets: la API HTTP del filer, desde adentro del contenedor ---------- */
 function objectPath(s: Service, key: unknown): string {
@@ -324,27 +299,32 @@ app.delete('/api/services/:id/files', async r => {
 
 /* ---------- Ajustes y GitHub ---------- */
 app.get('/api/templates', async () => templateViews())
-app.get('/api/server', async r => ({ cpus: os.cpus().length, memMb: Math.floor(os.totalmem() / 1048576), baseDomain: cfg.BASE_DOMAIN, scheme: cfg.PUBLIC_SCHEME, port: cfg.PUBLIC_PORT, tcpHost: cfg.TCP_HOST, github: db.setting('github_login'), webhookSecret: webhookSecret(), webhookUrl: `${r.protocol}://${r.headers.host}/webhooks/github` }))
+app.get('/api/server', async r => ({ cpus: os.cpus().length, memMb: Math.floor(os.totalmem() / 1048576), baseDomain: cfg.BASE_DOMAIN, scheme: cfg.PUBLIC_SCHEME, port: cfg.PUBLIC_PORT, tcpHost: cfg.TCP_HOST, github: github.connected(), githubApp: github.app()?.url ?? null, webhookSecret: webhookSecret(), webhookUrl: `${r.protocol}://${r.headers.host}/webhooks/github` }))
 function webhookSecret() { let s = db.setting('webhook_secret'); if (!s) db.setSetting('webhook_secret', s = crypto.randomBytes(24).toString('hex')); return s }
 app.put('/api/github', async r => {
   const { token } = r.body as any
-  if (!token) { db.setSetting('github_token', null); db.setSetting('github_login', null); return { login: null } }
+  if (!token) { github.disconnect(); return { login: null } }
   if (typeof token !== 'string' || !/^[\w-]{20,300}$/.test(token.trim())) bad('That does not look like a GitHub token')
-  const u = await engine.gh('/user', { headers: { Authorization: `Bearer ${token.trim()}` } }).catch(e => bad(e.message))
+  const u = await github.checkToken(token.trim()).catch(e => bad(e.message))
   db.setSetting('github_token', token.trim()); db.setSetting('github_login', u.login); return { login: u.login }
 })
-app.get('/api/github/repos', async () => {
-  if (!db.setting('github_token')) return []
-  const out: any[] = []
-  for (let p = 1; p <= 5; p++) { const l = await engine.gh(`/user/repos?per_page=100&sort=pushed&page=${p}`).catch(e => bad(e.message)); out.push(...l); if (l.length < 100) break }
-  return out.map(x => ({ name: x.full_name, branch: x.default_branch, private: x.private }))
+const appState = new Map<string, number>()
+app.get('/api/github/app/manifest', async r => { const st = crypto.randomBytes(16).toString('hex'); appState.set(st, Date.now() + 3600_000); return { url: `https://github.com/settings/apps/new?state=${st}`, manifest: github.manifest(`${r.protocol}://${r.headers.host}`) } })
+app.get('/api/github/app/callback', async (r, rep) => {
+  const { code, state } = r.query as any
+  if ((appState.get(state) ?? 0) < Date.now() || typeof code !== 'string') bad('This link has expired. Start again from Server settings.')
+  appState.delete(state)
+  const a = await github.convert(code).catch(e => bad(e.message))
+  return rep.redirect(`https://github.com/apps/${a.slug}/installations/new`)
 })
-app.get('/api/github/branches', async r => { const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/.exec(String((r.query as any).repo)); return m ? (await engine.gh(`/repos/${m[1]}/branches?per_page=100`).catch(e => bad(e.message))).map((b: any) => b.name) : [] })
+app.get('/api/github/repos', async () => github.repos().catch(e => bad(e.message)))
+app.get('/api/github/branches', async r => { const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/.exec(String((r.query as any).repo)); return m ? (await github.gh(`/repos/${m[1]}/branches?per_page=100`).catch(e => bad(e.message))).map((b: any) => b.name) : [] })
 app.post('/webhooks/github', async (r, rep) => {
-  const raw = (r as any).raw_ as Buffer | undefined, want = raw && `sha256=${crypto.createHmac('sha256', webhookSecret()).update(raw).digest('hex')}`
-  if (!want || !same(String(r.headers['x-hub-signature-256'] ?? ''), want)) return rep.code(401).send({ error: 'Invalid signature' })
+  const raw = (r as any).raw_ as Buffer | undefined, got = String(r.headers['x-hub-signature-256'] ?? '')
+  if (!raw || ![webhookSecret(), github.app()?.secret].some(k => k && same(got, `sha256=${crypto.createHmac('sha256', k).update(raw).digest('hex')}`))) return rep.code(401).send({ error: 'Invalid signature' })
   const name = (r.body as any)?.repository?.full_name
-  if (name) void engine.checkRepos(`https://github.com/${name}`)
+  if (r.headers['x-github-event'] === 'pull_request') void previews.tick()
+  else if (name) void engine.checkRepos(`https://github.com/${name}`)
   return { ok: true }
 })
 

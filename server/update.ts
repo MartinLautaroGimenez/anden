@@ -55,7 +55,7 @@ export async function start() {
   if (busy() || anyBusy()) bad('Wait for the current deploys and backups to finish')
   const me = await docker.getContainer(os.hostname()).inspect(), src = me.Mounts.find(m => m.Destination === SRC)?.Source, data = me.Mounts.find(m => m.Destination === DATA) as any
   if (!src || !data) bad('The installation folder is not mounted')
-  const url = git('remote', 'get-url', 'origin'), g = gitEnv(url), n = Number(g.GIT_CONFIG_COUNT ?? 0)
+  const url = git('remote', 'get-url', 'origin'), g = await gitEnv(url), n = Number(g.GIT_CONFIG_COUNT ?? 0)
   const env = { ...g, GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: 'safe.directory', [`GIT_CONFIG_VALUE_${n}`]: src!, TARGET: i.latest, BRANCH: git('rev-parse', '--abbrev-ref', 'HEAD'), IMAGE: me.Config.Image, PANEL: me.Name.slice(1) }
   fs.writeFileSync(state, JSON.stringify({ status: 'running', sha: i.latest, at: Date.now() }))
   const c = await docker.createContainer({ Image: me.Config.Image, Entrypoint: ['/bin/sh', '-c', SCRIPT], Cmd: [], WorkingDir: src, Env: Object.entries(env).map(([k, v]) => `${k}=${v}`), Labels: { [`${PREFIX}.updater`]: '1' }, Healthcheck: { Test: ['NONE'] }, HostConfig: { AutoRemove: true, Mounts: [{ Type: 'bind', Source: src!, Target: src! }, { Type: 'volume', Source: data.Name, Target: '/data' }, { Type: 'bind', Source: '/var/run/docker.sock', Target: '/var/run/docker.sock' }] } })

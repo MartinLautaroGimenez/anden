@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DATA } from './config.ts'
+import { baseConfig } from './model.ts'
 import type { Config, Deployment, Env, Project, Service } from './types.ts'
 
 fs.mkdirSync(path.join(DATA, 'logs'), { recursive: true, mode: 0o700 })
@@ -41,6 +42,9 @@ CREATE INDEX IF NOT EXISTS met ON metrics(service_id, ts);
 
 if (!(db.prepare('PRAGMA table_info(users)').all() as any[]).some(c => c.name === 'totp')) db.exec('ALTER TABLE users ADD COLUMN totp TEXT; ALTER TABLE users ADD COLUMN totp_step INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN codes TEXT')
 
+const addColumn = (t: string, c: string, def: string) => { if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some(x => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`) }
+addColumn('services', 'grp', 'TEXT'); addColumn('envs', 'pr', 'TEXT'); addColumn('projects', 'previews', 'TEXT')
+
 type P = string | number | null
 export const all = (sql: string, ...p: P[]) => db.prepare(sql).all(...p) as any[]
 export const get = (sql: string, ...p: P[]) => db.prepare(sql).get(...p) as any
@@ -59,12 +63,18 @@ export const setSetting = (k: string, v: string | null) =>
   v === null ? run('DELETE FROM settings WHERE key=?', k)
     : run('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, encrypt(v))
 
-const toEnv = (r: any): Env => ({ ...r, shared: JSON.parse(decrypt(r.shared)) })
-const toService = (r: any): Service => ({ ...r, config: JSON.parse(decrypt(r.config)), deployed: r.deployed ? JSON.parse(decrypt(r.deployed)) : null })
-const toDep = (r: any): Deployment => ({ ...r, containers: JSON.parse(r.containers), config: JSON.parse(decrypt(r.config)) })
+const toEnv = (r: any): Env => ({ ...r, shared: JSON.parse(decrypt(r.shared)), pr: r.pr ? JSON.parse(r.pr) : null })
+/** Completa los campos que no existían cuando se guardó. */
+const cfg = (t: string): Config => { const c = JSON.parse(decrypt(t)); return { ...baseConfig(c.source), ...c } }
+const toProject = (r: any): Project => ({ ...r, previews: { on: false, skip: [], ...JSON.parse(r.previews ?? '{}') } })
+const toService = (r: any): Service => ({ ...r, config: cfg(r.config), deployed: r.deployed ? cfg(r.deployed) : null })
+const toDep = (r: any): Deployment => ({ ...r, containers: JSON.parse(r.containers), config: cfg(r.config) })
 
-export const projects = (): Project[] => all('SELECT * FROM projects ORDER BY created DESC')
-export const project = (id: string): Project | undefined => get('SELECT * FROM projects WHERE id=?', id)
+export const projects = (): Project[] => all('SELECT * FROM projects ORDER BY created DESC').map(toProject)
+export const project = (id: string): Project | undefined => { const r = get('SELECT * FROM projects WHERE id=?', id); return r && toProject(r) }
+export const insertProject = (id: string, name: string) => run('INSERT INTO projects(id,name,created) VALUES(?,?,?)', id, name, Date.now())
+export const savePreviews = (id: string, p: Project['previews']) => run('UPDATE projects SET previews=? WHERE id=?', JSON.stringify(p), id)
+export const saveShared = (id: string, v: Record<string, string>) => run('UPDATE envs SET shared=? WHERE id=?', encrypt(JSON.stringify(v)), id)
 export const envs = (pid: string): Env[] => all('SELECT * FROM envs WHERE project_id=? ORDER BY n', pid).map(toEnv)
 export const env = (id: string): Env | undefined => { const r = get('SELECT * FROM envs WHERE id=?', id); return r && toEnv(r) }
 export const services = (eid: string): Service[] => all('SELECT * FROM services WHERE env_id=? ORDER BY created, rowid', eid).map(toService)
@@ -78,14 +88,14 @@ export const liveDeployment = (sid: string): Deployment | undefined => {
   return r && toDep(r)
 }
 
-export function insertEnv(projectId: string, name: string, shared: Record<string, string> = {}): string {
+export function insertEnv(projectId: string, name: string, shared: Record<string, string> = {}, pr: Env['pr'] = null): string {
   const id = newId()
-  run('INSERT INTO envs(id,project_id,name,shared) VALUES(?,?,?,?)', id, projectId, name, encrypt(JSON.stringify(shared)))
+  run('INSERT INTO envs(id,project_id,name,shared,pr) VALUES(?,?,?,?,?)', id, projectId, name, encrypt(JSON.stringify(shared)), pr && JSON.stringify(pr))
   return id
 }
-export function insertService(s: { env_id: string; name: string; kind: string; icon: string; x: number; y: number; config: Config }): string {
+export function insertService(s: { env_id: string; name: string; kind: string; icon: string; x: number; y: number; config: Config; grp?: string | null }): string {
   const id = newId()
-  run('INSERT INTO services VALUES(?,?,?,?,?,?,?,?,NULL,?,?)', id, s.env_id, s.name, s.kind, s.icon, s.x, s.y, encrypt(JSON.stringify(s.config)), crypto.randomBytes(24).toString('hex'), Date.now())
+  run('INSERT INTO services(id,env_id,name,kind,icon,x,y,config,token,created,grp) VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, s.env_id, s.name, s.kind, s.icon, s.x, s.y, encrypt(JSON.stringify(s.config)), crypto.randomBytes(24).toString('hex'), Date.now(), s.grp ?? null)
   return id
 }
 export const saveConfig = (id: string, c: Config) => run('UPDATE services SET config=? WHERE id=?', encrypt(JSON.stringify(c)), id)

@@ -63,7 +63,12 @@ export function create(s: Service, reason: string, done?: () => void): string {
     try {
       if (s.icon === 'redis') await run(sh(container(s), 'redis-cli save'), {}).catch(() => {})
       const tmp = `${file(id)}.part`
-      await run(format === 'volume' ? await helper(mounts(s, true), 'tar -czf - -C /v .') : sh(c, DUMP[format]), { out: fs.createWriteStream(tmp, { mode: 0o600 }) })
+      // En pausa, los archivos quedan quietos: la copia equivale a un corte de luz, que SQLite y las bases saben recuperar.
+      const live = format === 'volume' ? db.liveDeployment(s.id)?.containers ?? [] : [], paused: string[] = []
+      try {
+        for (const n of live) await docker.getContainer(n).pause().then(() => { paused.push(n) }, () => {})
+        await run(format === 'volume' ? await helper(mounts(s, true), 'tar -czf - -C /v .') : sh(c, DUMP[format]), { out: fs.createWriteStream(tmp, { mode: 0o600 }) })
+      } finally { for (const n of paused) await docker.getContainer(n).unpause().catch(() => {}) }
       fs.renameSync(tmp, file(id))
       const size = fs.statSync(file(id)).size, b = one(id)!, cfg = settings()
       let error: string | null = null, remote: string | null = null

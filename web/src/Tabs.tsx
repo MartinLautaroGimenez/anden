@@ -2,12 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import { Braces, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock, CornerDownRight, Eye, EyeOff, File as FileIcon, Folder, Globe, LoaderCircle, Maximize2, Play, Plug, Plus, Search, Trash2, Upload, X } from 'lucide-react'
-import { act, ago, api, bytes, copy, usePoll, ws, type Config, type Ctx, type Deployment, type MetricPoint, type ServiceView } from './api.ts'
+import { Braces, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock, CornerDownRight, Eye, EyeOff, File as FileIcon, Folder, Globe, KeyRound, LoaderCircle, Maximize2, Play, Plug, Plus, Search, Trash2, Upload, X } from 'lucide-react'
+import { act, ago, api, bytes, copy, record, usePoll, ws, type Config, type Ctx, type Deployment, type MetricPoint, type ServiceView } from './api.ts'
 import { Avatar, Btn, CopyBtn, Icon, Item, Menu, Modal } from './ui.tsx'
 
 type P = Ctx & { s: ServiceView }
-export const patch = (c: Ctx, id: string, config: Partial<Config>) => act(async () => { await api(`/services/${id}`, 'PATCH', { config }); await c.reload() })
+export const patch = (c: Ctx, id: string, config: Partial<Config>) => act(async () => {
+  const cur = c.env.services.find(s => s.id === id)?.config, send = (x: object) => api(`/services/${id}`, 'PATCH', { config: x })
+  await send(config)
+  if (cur) { const old = Object.fromEntries(Object.keys(config).map(k => [k, cur[k as keyof Config]])); record({ undo: () => send(old), redo: () => send(config) }) }
+  await c.reload()
+})
 
 /* ---------- Deployments ---------- */
 type Dep = Omit<Deployment, 'config' | 'containers'> & { replicas: number; builder: string }
@@ -129,15 +134,35 @@ export function Console({ s }: P) {
 }
 
 /* ---------- Datos ---------- */
-type Res = { columns: string[]; rows: string[][] }
-const Grid = ({ r }: { r: Res }) => <div className="grid-wrap"><table><thead><tr>{r.columns.map((c, i) => <th key={i}>{c}</th>)}</tr></thead><tbody>{r.rows.map((x, i) => <tr key={i}>{x.map((c, j) => <td key={j} title={c} className={c === 'NULL' ? 'dim' : ''}>{c}</td>)}</tr>)}</tbody></table>{!r.rows.length && <p className="dim pad">No rows</p>}</div>
+type Cell = string | null
+type Res = { columns: string[]; rows: Cell[][]; keys?: string[] }
+type Edit = { save: (row: Cell[], col: string, v: Cell) => Promise<unknown>; del: (row: Cell[]) => void; add: (v: Record<string, string>) => Promise<unknown>; adding: boolean; close: () => void }
+function Grid({ r, edit }: { r: Res; edit?: Edit }) {
+  const [at, setAt] = useState<[number, number] | null>(null), can = edit && !!r.keys?.length
+  return <div className="grid-wrap"><table><thead><tr>{r.columns.map((c, i) => <th key={i}>{c}{r.keys?.includes(c) && <KeyRound size={11} aria-label="Primary key" />}</th>)}{can && <th aria-label="Actions" />}</tr></thead><tbody>
+    {edit?.adding && <NewRow r={r} edit={edit} />}
+    {r.rows.map((x, i) => <tr key={i}>{x.map((c, j) => at?.[0] === i && at[1] === j ? <CellInput key={j} v={c} label={r.columns[j]} close={() => setAt(null)} save={v => edit!.save(x, r.columns[j], v)} /> : <td key={j} title={c ?? 'NULL'} tabIndex={can ? 0 : undefined} className={`${c === null ? 'dim' : ''} ${can ? 'can' : ''}`} onDoubleClick={() => can && setAt([i, j])} onKeyDown={e => { if (can && e.key === 'Enter') { e.preventDefault(); setAt([i, j]) } }}>{c ?? 'NULL'}</td>)}{can && <td className="act"><Btn kind="icon" aria-label="Delete row" onClick={() => edit.del(x)}><Trash2 size={14} /></Btn></td>}</tr>)}</tbody></table>{!r.rows.length && !edit?.adding && <p className="dim pad">No rows</p>}</div>
+}
+function CellInput({ v, label, save, close }: { v: Cell; label: string; save: (v: Cell) => Promise<unknown>; close: () => void }) {
+  const [x, set] = useState(v ?? ''), done = useRef(false)
+  const end = async (n: Cell) => { if (done.current) return; done.current = true; if (n !== v) await save(n); close() }
+  return <td className="editing"><textarea aria-label={label} autoFocus rows={Math.min(6, x.split('\n').length)} value={x} onChange={e => set(e.target.value)} onFocus={e => e.target.select()} onBlur={() => void end(v === null && x === '' ? null : x)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void end(x) } if (e.key === 'Escape') { done.current = true; close() } }} /><button type="button" onMouseDown={e => { e.preventDefault(); void end(null) }}>NULL</button></td>
+}
+function NewRow({ r, edit }: { r: Res; edit: Edit }) {
+  const [v, set] = useState<Record<string, string>>({}), save = () => void edit.add(v)
+  return <tr className="new-row">{r.columns.map((c, i) => <td key={c}><input aria-label={`New ${c}`} placeholder="default" autoFocus={!i} value={v[c] ?? ''} onChange={e => { const n = { ...v }; if (e.target.value) n[c] = e.target.value; else delete n[c]; set(n) }} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') save(); if (e.key === 'Escape') edit.close() }} /></td>)}<td className="act"><Btn kind="icon" aria-label="Save row" onClick={save}><Check size={15} /></Btn></td></tr>
+}
 export function Data({ s }: P) {
   const { data, error, reload } = usePoll<{ schema: string; name: string }[]>(s.status === 'ACTIVE' ? `/services/${s.id}/tables` : null), [t, setT] = useState<{ schema: string; name: string } | null>(null), [off, setOff] = useState(0), [q, setQ] = useState(''), [res, setRes] = useState<Res | null>(null), [busy, setBusy] = useState(false)
   const rows = usePoll<Res>(t ? `/services/${s.id}/rows?schema=${encodeURIComponent(t.schema)}&table=${encodeURIComponent(t.name)}&offset=${off}` : null)
   if (s.status !== 'ACTIVE') return <div className="empty"><p>The database is not running</p></div>
+  const [adding, setAdding] = useState(false)
+  const send = (x: object, m: string) => act(async () => { await api(`/services/${s.id}/rows`, 'POST', { schema: t!.schema, table: t!.name, ...x }); await rows.reload(); return true }, m)
+  const key = (x: Cell[]) => Object.fromEntries(rows.data!.keys!.map(k => [k, x[rows.data!.columns.indexOf(k)]]))
+  const edit: Edit = { adding, close: () => setAdding(false), save: (x, c, v) => send({ action: 'update', key: key(x), values: { [c]: v } }, 'Saved'), del: x => { if (confirm('Delete this row?')) void send({ action: 'delete', key: key(x) }, 'Row deleted') }, add: async v => { if (await send({ action: 'insert', values: v }, 'Row added')) setAdding(false) } }
   const runSql = async () => { if (!q.trim() || busy) return; setBusy(true); const r = await act(() => api<Res>(`/services/${s.id}/sql`, 'POST', { query: q }), 'Query executed'); if (r) { setRes(r); void reload(); void rows.reload() } setBusy(false) }
-  return <div className="data"><nav aria-label="Tables"><button type="button" aria-current={!t} onClick={() => setT(null)}><Play size={14} />SQL query</button><h4>Tables</h4>{error && <p className="danger-text">{error}</p>}{data?.map(x => <button type="button" key={`${x.schema}.${x.name}`} aria-current={t?.name === x.name && t.schema === x.schema} onClick={() => { setT(x); setOff(0) }}>{x.schema !== 'public' && s.icon === 'postgres' ? `${x.schema}.` : ''}{x.name}</button>)}{data && !data.length && <p className="dim">No tables yet</p>}</nav>
-    <div>{t ? <><div className="data-bar"><b>{t.name}</b><span className="right" /><Btn disabled={!off} onClick={() => setOff(off - 100)}>Previous</Btn><Btn disabled={(rows.data?.rows.length ?? 0) < 100} onClick={() => setOff(off + 100)}>Next</Btn></div>{rows.data ? <Grid r={rows.data} /> : <p className="dim pad">{rows.error || 'Loading…'}</p>}</> : <><textarea className="input mono" rows={6} aria-label="SQL" placeholder="SELECT now();" spellCheck={false} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void runSql() }} /><div className="data-bar"><span className="dim">Ctrl+Enter to run. Up to 500 rows.</span><span className="right" /><Btn kind="primary" disabled={busy} onClick={runSql}><Play size={14} />Run</Btn></div>{res && <Grid r={res} />}</>}</div></div>
+  return <div className="data"><nav aria-label="Tables"><button type="button" aria-current={!t} onClick={() => setT(null)}><Play size={14} />SQL query</button><h4>Tables</h4>{error && <p className="danger-text">{error}</p>}{data?.map(x => <button type="button" key={`${x.schema}.${x.name}`} aria-current={t?.name === x.name && t.schema === x.schema} onClick={() => { setT(x); setOff(0); setAdding(false) }}>{x.schema !== 'public' && s.icon === 'postgres' ? `${x.schema}.` : ''}{x.name}</button>)}{data && !data.length && <p className="dim">No tables yet</p>}</nav>
+    <div>{t ? <><div className="data-bar"><b>{t.name}</b>{rows.data && <span className="dim">{rows.data.keys?.length ? 'Double-click a cell to edit it.' : 'Read-only: this table has no primary key.'}</span>}<span className="right" /><Btn onClick={() => setAdding(true)}><Plus size={14} />Row</Btn><Btn disabled={!off} onClick={() => setOff(off - 100)}>Previous</Btn><Btn disabled={(rows.data?.rows.length ?? 0) < 100} onClick={() => setOff(off + 100)}>Next</Btn></div>{rows.data ? <Grid key={`${t.schema}.${t.name}.${off}`} r={rows.data} edit={edit} /> : <p className="dim pad">{rows.error || 'Loading…'}</p>}</> : <><textarea className="input mono" rows={6} aria-label="SQL" placeholder="SELECT now();" spellCheck={false} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void runSql() }} /><div className="data-bar"><span className="dim">Ctrl+Enter to run. Up to 500 rows.</span><span className="right" /><Btn kind="primary" disabled={busy} onClick={runSql}><Play size={14} />Run</Btn></div>{res && <Grid r={res} />}</>}</div></div>
 }
 
 /* ---------- Bucket ---------- */

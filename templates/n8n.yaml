@@ -9,11 +9,12 @@ services:
     image: docker.n8n.io/n8nio/n8n:latest
     port: 5678
     domain: true
-    healthPath: /healthz
+    healthPath: /healthz/readiness
     volumes: [{ name: n8n-data, mount: /home/node/.n8n }]
     vars:
       N8N_ENCRYPTION_KEY: ${{secret(32)}}
       N8N_PORT: "5678"
+      N8N_LISTEN_ADDRESS: 0.0.0.0
       N8N_HOST: ${{ANDEN_PUBLIC_DOMAIN}}
       WEBHOOK_URL: ${{ANDEN_PUBLIC_URL}}/
       N8N_EDITOR_BASE_URL: ${{ANDEN_PUBLIC_URL}}

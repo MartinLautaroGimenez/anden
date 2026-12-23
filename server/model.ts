@@ -9,7 +9,7 @@ export const slug = (s: string) => s.toLowerCase().normalize('NFD').replace(/[^a
 export const baseConfig = (source: Config['source'], p: Partial<Config> = {}): Config => ({
   source, vars: {}, port: null, domains: [], tcp: null, volumes: [], args: [], start: '', build: '', preDeploy: '', rootDir: '',
   builder: 'auto', outputDir: '', watch: [], replicas: 1, cpu: 0, memMb: 0, cron: '', healthPath: '', healthTimeout: 120,
-  restart: 'on-failure', autoDeploy: true, waitCi: false, ...p,
+  restart: 'on-failure', autoDeploy: true, waitCi: false, files: [], sleep: 0, ...p,
 })
 
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/
@@ -87,6 +87,13 @@ export function applyPatch(cur: Config, p: Record<string, any>): Config {
     case 'memMb': c.memMb = int(v, 'Memory', 0, 4_000_000); if (c.memMb && c.memMb < 32) bad('The minimum memory is 32 MB'); break
     case 'builder': c.builder = ['auto', 'dockerfile', 'railpack', 'static'].includes(v) ? v : bad('Invalid builder'); break
     case 'restart': c.restart = ['on-failure', 'always', 'no'].includes(v) ? v : bad('Invalid restart policy'); break
+    case 'files': {
+      if (!Array.isArray(v) || v.length > 20) bad('Up to 20 config files')
+      c.files = v.map((x: any) => { const p = str(x?.path, 'file path', 300); if (!/^\/[\w./-]+[\w-]$/.test(p) || p.includes('..')) bad('The file path must be absolute, e.g. /etc/app/config.yml'); return typeof x.content === 'string' && x.content.length <= 200_000 ? { path: p, content: x.content } : bad('Config files are limited to 200 KB') })
+      if (new Set(c.files.map(x => x.path)).size !== c.files.length) bad('File paths must be unique')
+      break
+    }
+    case 'sleep': c.sleep = int(v, 'Minutes', 0, 10080); break
     case 'autoDeploy': case 'waitCi': c[k] = !!v; break
     default: bad(`Unknown setting: ${k}`)
   }
@@ -135,7 +142,7 @@ export class Resolver {
 }
 export function references(s: Service, services: Service[]): string[] {
   const names = new Set<string>()
-  for (const v of [...Object.values(s.config.vars), ...s.config.args]) for (const m of v.matchAll(REF)) if (m[1] && m[1] !== 'shared') names.add(m[1])
+  for (const v of [...Object.values(s.config.vars), ...s.config.args, ...s.config.files.map(f => f.content)]) for (const m of v.matchAll(REF)) if (m[1] && m[1] !== 'shared') names.add(m[1])
   return services.filter(x => x.id !== s.id && names.has(x.name)).map(x => x.id)
 }
 export const renameRefs = (text: string, from: string, to: string) =>
@@ -160,7 +167,7 @@ export function diff(s: Service): Change[] {
   return out
 }
 /** Campos que no obligan a reconstruir la imagen. */
-const RUNTIME_ONLY = new Set(['port', 'domains', 'tcp', 'volumes', 'args', 'start', 'preDeploy', 'watch', 'replicas', 'cpu', 'memMb', 'cron', 'healthPath', 'healthTimeout', 'restart', 'autoDeploy', 'waitCi'])
+const RUNTIME_ONLY = new Set(['port', 'domains', 'tcp', 'volumes', 'args', 'start', 'preDeploy', 'watch', 'replicas', 'cpu', 'memMb', 'cron', 'healthPath', 'healthTimeout', 'restart', 'autoDeploy', 'waitCi', 'files', 'sleep'])
 export const needsBuild = (a: Config, b: Config) => (Object.keys(b) as (keyof Config)[]).some(k => !RUNTIME_ONLY.has(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]))
 
 /* ---------- Cron (5 campos, UTC) ---------- */

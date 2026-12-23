@@ -8,6 +8,7 @@ import { LABEL, docker, exec, hasImage, ignore, imgName, logs, netName, pull, pu
 import * as edge from './edge.ts'
 import { notify } from './alerts.ts'
 import { forget, isBusy } from './backups.ts'
+import { gh } from './github.ts'
 import { build, clone, remoteHead, unpack, watchMatches } from './build.ts'
 import { Resolver, cronMatches, deployOrder, needsBuild, references, slug } from './model.ts'
 import type { Config, Deployment, Env, Service } from './types.ts'
@@ -115,7 +116,7 @@ async function execute(id: string) {
         : c.start ? { Entrypoint: ['/bin/sh', '-c', c.start], Cmd: [] }
         : c.args.length ? { Cmd: c.args.map(a => resolver.text(s, a)) } : {}),
       HostConfig: {
-        NetworkMode: netName(e.id), Init: true, SecurityOpt: ['no-new-privileges'], PidsLimit: 4096,
+        NetworkMode: netName(e.id), Init: !/\/init\b/.test(`${info.Config.Entrypoint ?? ''} ${c.start}`), SecurityOpt: ['no-new-privileges'], PidsLimit: 4096,
         NanoCpus: Math.round(c.cpu * 1e9) || undefined, Memory: c.memMb * 1048576 || undefined,
         RestartPolicy: c.cron ? { Name: 'no' } : c.restart === 'on-failure' ? { Name: 'on-failure', MaximumRetryCount: 10 } : { Name: c.restart },
         Mounts: c.volumes.map(v => ({ Type: 'volume' as const, Source: volName(s.id, v.name), Target: v.mount })),
@@ -128,7 +129,8 @@ async function execute(id: string) {
     const make = async (o: ContainerCreateOptions) => {
       created.push(o.name!)
       await docker.createContainer(o)
-      if (src.type === 'function') { await putFile(o.name!, '/', 'app/index.tsx', src.code) }
+      if (src.type === 'function') await putFile(o.name!, '/', 'app/index.tsx', src.code)
+      for (const f of c.files) await putFile(o.name!, '/', f.path.slice(1), resolver.text(s, f.content))
     }
 
     if (c.preDeploy) {
@@ -213,7 +215,7 @@ async function healthy(name: string, port: number | null, c: Config) {
 }
 async function databaseReady(s: Service, name: string, v: Record<string, string>) {
   const cmd: Record<string, string[]> = {
-    postgres: ['pg_isready', '-h', '127.0.0.1', '-U', v.POSTGRES_USER ?? 'postgres'],
+    supabase: ['pg_isready', '-h', '127.0.0.1'], postgres: ['pg_isready', '-h', '127.0.0.1', '-U', v.POSTGRES_USER ?? 'postgres'],
     mysql: ['mysqladmin', 'ping', '-h', '127.0.0.1', '--protocol=tcp', '--silent'],
     redis: ['redis-cli', 'ping'], mongo: ['mongosh', '--quiet', '--eval', 'db.runCommand({ping:1}).ok'],
   }
@@ -268,18 +270,12 @@ export async function destroyService(s: Service) {
   await edge.reload()
 }
 export async function destroyEnv(e: Env) {
-  for (const s of db.services(e.id)) await destroyService(s)
+  await Promise.all(db.services(e.id).map(destroyService))
   await edge.dropEnv(e.id); db.run('DELETE FROM envs WHERE id=?', e.id)
 }
 
 /* ---------- GitHub ---------- */
 const lastSeen = new Map<string, string>()
-export async function gh(pathname: string, init: RequestInit = {}): Promise<any> {
-  const token = db.setting('github_token')
-  const r = await fetch(`https://api.github.com${pathname}`, { ...init, signal: AbortSignal.timeout(20_000), headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'anden', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers } })
-  if (!r.ok) throw new Error(`GitHub: ${r.status} ${((await r.json().catch(() => ({}))) as any).message ?? ''}`)
-  return r.json()
-}
 async function ciPassed(repo: string, sha: string): Promise<boolean | null> {
   const m = /^https:\/\/github\.com\/(.+)$/.exec(repo)
   if (!m) return true

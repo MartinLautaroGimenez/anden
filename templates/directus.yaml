@@ -1,0 +1,26 @@
+name: Directus
+description: Data platform and headless CMS with PostgreSQL
+icon: directus
+category: CMS
+services:
+  - use: postgres
+  - name: Directus
+    icon: directus
+    image: directus/directus:11
+    port: 8055
+    domain: true
+    healthPath: /server/ping
+    healthTimeout: 300
+    volumes: [{ name: directus-uploads, mount: /directus/uploads }]
+    vars:
+      SECRET: ${{secret(48)}}
+      PUBLIC_URL: ${{ANDEN_PUBLIC_URL}}
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: ${{secret(20)}}
+      DB_CLIENT: pg
+      DB_HOST: ${{Postgres.PGHOST}}
+      DB_PORT: ${{Postgres.PGPORT}}
+      DB_DATABASE: ${{Postgres.PGDATABASE}}
+      DB_USER: ${{Postgres.PGUSER}}
+      DB_PASSWORD: ${{Postgres.PGPASSWORD}}
+      IP_TRUST_PROXY: "true"

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, CircleCheck, Code, ExternalLink, GitBranch, Globe, HardDrive, Hammer, Network, Plus, Rocket, Scaling, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
+import { Check, CircleCheck, FileText, Code, ExternalLink, GitBranch, Globe, HardDrive, Hammer, Network, Plus, Rocket, Scaling, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
 import { act, api, usePoll, type Config, type Ctx, type ServiceView } from './api.ts'
 import { Btn, Confirm, CopyBtn, Field, Icon, Toggle } from './ui.tsx'
 import { patch } from './Tabs.tsx'
@@ -28,6 +28,7 @@ export function ServiceSettings({ s, onClose, ...c }: Ctx & { s: ServiceView; on
     <div className="secs">
       <Sec icon={<Code size={16} />} title="Source">
         <Row q={q} t="Service name"><Field aria-label="Service name" value={s.name} onSave={v => void again(() => api(`/services/${s.id}`, 'PATCH', { name: v }))} /></Row>
+        <Row q={q} t="Group" d="Services with the same group appear together on the canvas."><Field aria-label="Group" value={s.grp ?? ''} placeholder="No group" onSave={v => void again(() => api(`/services/${s.id}`, 'PATCH', { group: v.trim() || null }))} /></Row>
         {src.type === 'repo' && <><Row q={q} t="Source Repo"><div className="boxed"><Icon name="github" size={18} mono /><Field aria-label="Repository" value={src.repo.replace('https://github.com/', '')} onSave={v => save({ source: { ...src, repo: v } })} /></div></Row>
           <Row q={q} t="Root Directory" d="Used for build and deploy steps. Leave empty for the whole repository."><Field aria-label="Root directory" value={g.rootDir} placeholder="/apps/web" onSave={v => save({ rootDir: v })} /></Row>
           <Row q={q} t={`Branch connected to ${c.env.env.name}`} d="Changes made to this branch are deployed to this environment."><div className="boxed"><GitBranch size={17} /><Field aria-label="Branch" list="branches" value={src.branch} placeholder="Default branch" onSave={v => save({ source: { ...src, branch: v } })} /></div><datalist id="branches">{branches.data?.map(b => <option key={b} value={b} />)}</datalist><Toggle on={g.autoDeploy} label="Auto deploy when pushed to GitHub" onChange={v => save({ autoDeploy: v })} /></Row>
@@ -63,6 +64,7 @@ export function ServiceSettings({ s, onClose, ...c }: Ctx & { s: ServiceView; on
         <Row q={q} t="Healthcheck Timeout" d="Seconds to wait for the app to be ready."><Field number min={5} max={3600} aria-label="Healthcheck timeout" value={String(g.healthTimeout)} onSave={v => save({ healthTimeout: Number(v) })} /></Row>
         <Row q={q} t="Restart Policy" d="What to do when the process exits."><select className="input" aria-label="Restart policy" value={g.restart} onChange={e => save({ restart: e.target.value as any })}><option value="on-failure">On Failure (up to 10 times)</option><option value="always">Always</option><option value="no">Never</option></select></Row>
       </Sec>
+      <Sec icon={<FileText size={16} />} title="Config files"><Row q={q} t="Files" d="Text files copied into the container on every deploy. They can use variables like ${{NAME}}.">{g.files.map((f, i) => <div className="cfile" key={f.path}><div className="inline"><Field aria-label="File path" value={f.path} onSave={v => save({ files: g.files.map((x, j) => j === i ? { ...x, path: v } : x) })} /><Btn kind="icon" aria-label={`Remove ${f.path}`} onClick={() => save({ files: g.files.filter((_, j) => j !== i) })}><X size={16} /></Btn></div><Field multi aria-label={`Content of ${f.path}`} value={f.content} onSave={v => save({ files: g.files.map((x, j) => j === i ? { ...x, content: v } : x) })} /></div>)}<Btn kind="accent" onClick={() => { const p = prompt('File path inside the container', '/etc/app/config.yml')?.trim(); if (p) save({ files: [...g.files, { path: p, content: '' }] }) }}><Plus size={15} />Config file</Btn></Row></Sec>
       <Sec icon={<TriangleAlert size={16} />} title="Danger"><Row q={q} t="Delete Service" d="Deletes the service, its deployments and its volumes. This cannot be undone."><Btn kind="danger" onClick={() => setDel(true)}>Delete service</Btn></Row></Sec>
     </div>
     {del && <Confirm title="Delete service" text={`${s.name} and all the data in its volumes will be permanently deleted.`} word={s.name} action="Delete service" onClose={() => setDel(false)} onOk={async () => { const r = await act(() => api(`/services/${s.id}`, 'DELETE', { confirm: s.name }), 'Service deleted'); if (r) { onClose(); await c.reload() } }} />}

@@ -8,6 +8,7 @@ import { act, api, go, usePath, usePoll, useToasts, type ServerInfo } from './ap
 import { Art } from './art.tsx'
 import { Avatar, Btn, Icon, Item, Logo, Menu, Modal } from './ui.tsx'
 import { Account } from './Server.tsx'
+import { Import } from './Import.tsx'
 import { Palette } from './Palette.tsx'
 import { Project, type ProjectInfo } from './Project.tsx'
 
@@ -32,11 +33,11 @@ function App() {
   if (!list.data || !server.data) return <p className="dim pad">{list.error || server.error || 'Loading…'}</p>
   const isNew = a === 'new' || (!a && !list.data.length)
   return <><header className="topbar"><button type="button" aria-label="Projects" onClick={() => go('/')}><Logo /></button><i className="sep" /><Avatar name={user} size={20} />
-    <Menu align="left" label="Switch project" trigger={<b>{p?.name ?? (isNew ? 'New project' : a === 'settings' ? 'Server' : 'Projects')}</b>}>{list.data.map(x => <Item key={x.id} onClick={() => go(`/project/${x.id}/${x.envs[0].id}`)}>{x.name}</Item>)}<Item onClick={() => go('/new')}><Plus size={14} />New project</Item></Menu>
+    <Menu align="left" label="Switch project" trigger={<b>{p?.name ?? (isNew ? 'New project' : a === 'settings' ? 'Server' : a === 'import' ? 'Import' : 'Projects')}</b>}>{list.data.map(x => <Item key={x.id} onClick={() => go(`/project/${x.id}/${x.envs[0].id}`)}>{x.name}</Item>)}<Item onClick={() => go('/new')}><Plus size={14} />New project</Item></Menu>
     {p && env && <><i className="slash">/</i><Menu align="left" label="Switch environment" trigger={<b>{env.name}</b>}>{p.envs.map(e => <Item key={e.id} onClick={() => go(`/project/${p.id}/${e.id}`)}>{e.name}</Item>)}<Item onClick={() => setNewEnv(true)}><Plus size={14} />New environment</Item></Menu></>}
     <span className="right" /><Menu label="Account" trigger={<Avatar name={user} />}><Item onClick={() => go('/settings')}>Server settings</Item><Item onClick={() => act(async () => { await api('/logout', 'POST'); await reSes() })}>Sign out</Item></Menu></header>
     {isNew ? <main className="frame new-p"><Art /><Palette server={server.data} onCreate={async (create, deploy) => { const r = await api('/projects', 'POST', { create, deploy }); await refresh(); go(`/project/${r.id}/${r.env}${r.created.length === 1 ? `/service/${r.created[0]}` : ''}`) }} /></main>
-      : a === 'settings' ? <Account server={server.data} reload={server.reload} /> : p && env ? <Project key={env.id} p={p} envId={env.id} view={rest.join('/')} server={server.data} refresh={refresh} /> : a ? <main className="frame"><div className="empty"><p>Project not found</p><Btn onClick={() => go('/')}>Back to projects</Btn></div></main> : <Dashboard projects={list.data} />}
+      : a === 'settings' ? <Account server={server.data} reload={server.reload} /> : a === 'import' ? <Import refresh={refresh} /> : p && env ? <Project key={env.id} p={p} envId={env.id} view={rest.join('/')} server={server.data} refresh={refresh} /> : a ? <main className="frame"><div className="empty"><p>Project not found</p><Btn onClick={() => go('/')}>Back to projects</Btn></div></main> : <Dashboard projects={list.data} />}
     {newEnv && p && env && <Modal title="New environment" onClose={() => setNewEnv(false)}><form onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); void act(async () => { const r = await api(`/projects/${p.id}/envs`, 'POST', { name: f.get('name'), from: f.get('copy') ? env.id : null }); await refresh(); setNewEnv(false); go(`/project/${p.id}/${r.id}`) }) }}><label className="lbl">Name<input className="input" name="name" required autoFocus placeholder="staging" /></label><label className="check"><input type="checkbox" name="copy" defaultChecked />Copy services and variables from {env.name} (data is not copied)</label><footer><Btn onClick={() => setNewEnv(false)}>Cancel</Btn><Btn kind="primary" type="submit">Create</Btn></footer></form></Modal>}{t}</>
 }
 createRoot(document.getElementById('root')!).render(<App />)

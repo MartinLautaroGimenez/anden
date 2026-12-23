@@ -3,10 +3,11 @@ import { spawn } from 'node:child_process'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import * as db from './db.ts'
 import * as backups from './backups.ts'
+import * as previews from './previews.ts'
 import * as update from './update.ts'
 import * as s3 from './s3.ts'
 import { alertConfig, notify, send, type Alerts } from './alerts.ts'
-import { DATA } from './config.ts'
+import { DATA, POLL_SECONDS } from './config.ts'
 import { docker } from './docker.ts'
 import { every } from './engine.ts'
 import { bad } from './model.ts'
@@ -24,11 +25,14 @@ export async function clean(all: boolean) { await cli('builder', 'prune', '-f', 
 const HIDDEN = '••••••••'
 const svcOf = (r: FastifyRequest) => db.service((r.params as any).id) ?? bad('Service not found')
 const bk = (r: FastifyRequest) => backups.one((r.params as any).id) ?? bad('Backup not found')
+/** Docker tarda en medir la caché cuando hay muchas imágenes: se muestra el último valor conocido. */
+let cacheSize = 0
+const measure = () => (docker as any).df({ type: 'build-cache' }).then((df: any) => { cacheSize = df.BuildCacheUsage?.TotalSize ?? (df.BuildCache ?? []).reduce((n: number, x: any) => n + (x.Shared ? 0 : x.Size), 0) }, () => {})
 export function routes(app: FastifyInstance) {
   app.get('/api/system', async () => {
-    const b = backups.settings(), a = alertConfig(), df: any = await (docker as any).df({ type: 'build-cache' }).catch(() => ({}))
-    const cache = df.BuildCacheUsage?.TotalSize ?? (df.BuildCache ?? []).reduce((n: number, x: any) => n + (x.Shared ? 0 : x.Size), 0)
-    return { update: update.info(), disk: { ...await diskUsage(), cache }, backups: { ...b, s3: b.s3 && { ...b.s3, secret: HIDDEN } }, alerts: { ...a, telegramToken: a.telegramToken && HIDDEN, smtpPass: a.smtpPass && HIDDEN, discord: a.discord && HIDDEN } }
+    const b = backups.settings(), a = alertConfig()
+    await Promise.race([measure(), new Promise(r => setTimeout(r, 800))])
+    return { update: update.info(), disk: { ...await diskUsage(), cache: cacheSize }, backups: { ...b, s3: b.s3 && { ...b.s3, secret: HIDDEN } }, alerts: { ...a, telegramToken: a.telegramToken && HIDDEN, smtpPass: a.smtpPass && HIDDEN, discord: a.discord && HIDDEN } }
   })
   app.post('/api/system/clean', async () => { const a = await diskUsage(); await clean(true); return { freed: Math.max(0, (await diskUsage()).free - a.free) } })
   app.put('/api/system/alerts', async r => {
@@ -71,7 +75,7 @@ export function routes(app: FastifyInstance) {
   app.delete('/api/backups/:id', async r => { const b = bk(r); if (b.status === 'RUNNING') bad('Wait for the backup to finish'); await backups.remove(b).catch(e => bad(e.message)); return { ok: true } })
 }
 export function startJobs() {
-  every(300_000, watchDisk); every(60_000, () => backups.daily()); every(600_000, () => update.tick()); every(864e5, () => clean(false))
+  every(300_000, watchDisk); every(Math.max(15, POLL_SECONDS) * 1000, previews.tick); every(60_000, () => backups.daily()); every(600_000, () => update.tick()); every(864e5, () => clean(false))
   void watchDisk().catch(() => {}); update.announce(); void update.check().catch(() => {})
   setTimeout(update.announce, 100_000)
   setTimeout(() => void update.tick().catch(e => console.warn('update', e.message)), 45_000)
